@@ -53,18 +53,18 @@ describe("parseNpmrc", () => {
   it("expands composed fragments once while preserving escaped references", () => {
     for (const env of [
       { LEFT: "https", RIGHT: "example.com" },
-      { LEFT: "", RIGHT: "${MISSING}" },
+      { LEFT: "", RIGHT: `\${MISSING}` },
       { LEFT: "$&=$1", RIGHT: "日本語\\value" },
     ]) {
       // Each fragment declares its meaning without reusing the expansion regex.
       const fragments = [
         { encoded: "literal", expanded: "literal" },
-        { encoded: "${LEFT}", expanded: env.LEFT },
-        { encoded: "${RIGHT}", expanded: env.RIGHT },
-        { encoded: "\\${MISSING}", expanded: "${MISSING}" },
-        { encoded: "\\\\${LEFT}", expanded: "\\\\" + env.LEFT },
-        { encoded: "\\\\\\${MISSING}", expanded: "\\\\${MISSING}" },
-        { encoded: "\\\\\\\\${RIGHT}", expanded: "\\\\\\\\" + env.RIGHT },
+        { encoded: `\${LEFT}`, expanded: env.LEFT },
+        { encoded: `\${RIGHT}`, expanded: env.RIGHT },
+        { encoded: `\\\${MISSING}`, expanded: `\${MISSING}` },
+        { encoded: `\\\\\${LEFT}`, expanded: `\\\\${env.LEFT}` },
+        { encoded: `\\\\\\\${MISSING}`, expanded: `\\\\\${MISSING}` },
+        { encoded: `\\\\\\\\\${RIGHT}`, expanded: `\\\\\\\\${env.RIGHT}` },
       ];
       for (const left of fragments) {
         for (const right of fragments) {

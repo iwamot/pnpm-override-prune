@@ -112,7 +112,7 @@ describe("hasProtocolPrefix", () => {
         "https://example.com/pkg.tgz",
       ]) {
         expect(hasProtocolPrefix(prefix + payload)).toBe(true);
-        expect(hasProtocolPrefix("x-" + prefix + payload)).toBe(false);
+        expect(hasProtocolPrefix(`x-${prefix}${payload}`)).toBe(false);
         expect(hasProtocolPrefix(prefix.slice(0, -1) + payload)).toBe(false);
       }
     }
