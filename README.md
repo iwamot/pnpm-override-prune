@@ -21,7 +21,7 @@ For aube users, replace `pnpm dlx` with `aube dlx`.
 Example output:
 
 ```
-=== package.json:pnpm.overrides (2 entries) ===
+=== pnpm-workspace.yaml (2 entries) ===
 [PRUNE] @xmldom/xmldom >=0.9.10  0.9.10
 [PRUNE] postcss >=8.5.10         8.5.12
 
@@ -65,6 +65,7 @@ Versions younger than [`minimumReleaseAge`](https://pnpm.io/settings/dependency-
   - `package.json` &rarr; `aube.overrides` (read by aube)
   - `package.json` &rarr; `resolutions` (Yarn-compatible form, read by pnpm 9/10 and aube)
   - `pnpm-workspace.yaml` or `aube-workspace.yaml` &rarr; top-level `overrides:`
+- A location that some supported package managers skip gets a note under its section header: pnpm 11 and later read neither `pnpm.overrides` nor `resolutions`, and only aube reads top-level `overrides`, `aube.overrides` and `aube-workspace.yaml`. The entries there are still audited, since the managers that read the location apply them.
 - When a key appears in more than one of these locations, each is reported independently. Which one wins at install time depends on the package manager, but stale duplicates in the other locations are easy to overlook.
 - Only specifiers using `>=` and/or `>` are checked. Exact pins (`1.2.3`), caret (`^1.2.3`), tilde (`~1.2.3`), and bounded ranges are skipped — removing an intentional upper bound is unsafe.
 - Versioned keys like `"glob-parent@<5.1.2": ">=5.1.2"` (the form `pnpm audit --fix` typically emits) are evaluated. The selector is matched against each parent's requested spec via [`semver.intersects`](https://github.com/npm/node-semver#ranges-1) — the rule pnpm itself uses since [pnpm/pnpm#6904](https://github.com/pnpm/pnpm/pull/6904).

@@ -9,7 +9,7 @@ import {
   LABELS,
   SOURCE_ORDER,
 } from "../src/format.ts";
-import type { Override } from "../src/manifest.ts";
+import type { Override, OverrideSource } from "../src/manifest.ts";
 import type { AuditEntry } from "../src/pipeline.ts";
 
 const PKG: (key: string, spec: string) => Override = (key, spec) => ({
@@ -71,17 +71,35 @@ describe("entry display and width", () => {
 });
 
 describe("formatSectionHeader", () => {
-  it("preserves every source and uses the count's singular or plural wording", () => {
+  // pnpm 10 reads pnpm-workspace.yaml, pnpm.overrides and resolutions; pnpm 11
+  // and 12 read pnpm-workspace.yaml only; aube reads all six locations.
+  const notes = new Map<OverrideSource, string>([
+    ["package.json:overrides", "Note: Only aube reads this location.\n"],
+    [
+      "package.json:pnpm.overrides",
+      "Note: pnpm 11 and later do not read this location.\n",
+    ],
+    ["package.json:aube.overrides", "Note: Only aube reads this location.\n"],
+    [
+      "package.json:resolutions",
+      "Note: pnpm 11 and later do not read this location.\n",
+    ],
+    ["pnpm-workspace.yaml", ""],
+    ["aube-workspace.yaml", "Note: Only aube reads this location.\n"],
+  ]);
+
+  it("notes every source, and uses the count's singular or plural wording", () => {
+    expect([...notes.keys()].sort()).toEqual([...SOURCE_ORDER].sort());
     const counts = [
       [0, "entries"],
       [1, "entry"],
       [2, "entries"],
       [3, "entries"],
     ] as const;
-    for (const source of SOURCE_ORDER) {
+    for (const [source, note] of notes) {
       for (const [count, word] of counts) {
         expect(formatSectionHeader(source, count)).toBe(
-          `=== ${source} (${count} ${word}) ===\n`,
+          `=== ${source} (${count} ${word}) ===\n${note}`,
         );
       }
     }

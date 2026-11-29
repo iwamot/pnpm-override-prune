@@ -28,12 +28,26 @@ export function entryWidth(overrides: readonly Override[]): number {
   return Math.max(...overrides.map((o) => entryDisplay(o).length));
 }
 
+// The package managers that read each location, as of pnpm 10 to 12 and aube
+// 2. An entry in a location a manager skips is audited the same way, but it
+// has no effect under that manager, which the verdict alone does not show.
+const SOURCE_NOTES: Readonly<Record<OverrideSource, string | null>> = {
+  "package.json:overrides": "Only aube reads this location.",
+  "package.json:pnpm.overrides": "pnpm 11 and later do not read this location.",
+  "package.json:aube.overrides": "Only aube reads this location.",
+  "package.json:resolutions": "pnpm 11 and later do not read this location.",
+  "pnpm-workspace.yaml": null,
+  "aube-workspace.yaml": "Only aube reads this location.",
+};
+
 export function formatSectionHeader(
   source: OverrideSource,
   count: number,
 ): string {
   const word = count === 1 ? "entry" : "entries";
-  return `=== ${source} (${count} ${word}) ===\n`;
+  const note = SOURCE_NOTES[source];
+  const header = `=== ${source} (${count} ${word}) ===\n`;
+  return note === null ? header : `${header}Note: ${note}\n`;
 }
 
 export function formatLine(entry: AuditEntry, width: number): string {
