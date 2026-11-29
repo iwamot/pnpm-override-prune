@@ -132,7 +132,7 @@ describe("removeFromPackageJson", () => {
         (container, index) =>
           [
             container,
-            (mask & (1 << index)) !== 0 ? [keys[index]!] : [],
+            (mask & (1 << index)) !== 0 ? keys.slice(index, index + 1) : [],
           ] as const,
       );
       const expected = {
@@ -256,9 +256,11 @@ describe("removeFromWorkspaceYaml", () => {
       "overrides: 42\n",
     ]) {
       for (const newline of ["\n", "\r\n"]) {
-        const before = (
-          "# workspace settings\nminimumReleaseAge: 1440\n" + overrides
-        ).replaceAll("\n", newline);
+        const before =
+          `# workspace settings\nminimumReleaseAge: 1440\n${overrides}`.replaceAll(
+            "\n",
+            newline,
+          );
         expect(removeFromWorkspaceYaml(before, ["foo", "@scope/pkg"])).toBe(
           before,
         );
