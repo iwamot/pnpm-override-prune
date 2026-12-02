@@ -14,7 +14,7 @@ jobs:
     concurrency:
       group: ${{ github.workflow }}-${{ github.job }}-${{ github.event.pull_request.number || github.sha }}
       cancel-in-progress: true
-    uses: iwamot/workflows/.github/workflows/compatibility-node.yml@6f0af0940eb5b4935f4a867eeece8286fbd02ac5 # v8.24.1
+    uses: iwamot/workflows/.github/workflows/compatibility-node.yml@4b90de580feb8572d7c58f6a4c5401450bf3e7b7 # v8.25.0
     with:
       # The floor is the oldest Node release upstream still supports, and
       # `engines.node` in package.json carries the same number: that field is
