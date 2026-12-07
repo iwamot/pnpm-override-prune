@@ -1,3 +1,5 @@
+import { isObject } from "./is-object.ts";
+
 export interface PackageVersionMeta {
   readonly version: string;
   /** Merged map of dependencies + peerDependencies + optionalDependencies. */
@@ -59,10 +61,6 @@ const DEP_FIELDS = [
   "peerDependencies",
   "optionalDependencies",
 ] as const;
-
-function isObject(x: unknown): x is Record<string, unknown> {
-  return typeof x === "object" && x !== null && !Array.isArray(x);
-}
 
 function mergeDepFields(
   versionRecord: Record<string, unknown>,

@@ -1,4 +1,5 @@
 import { parse as parseYaml } from "yaml";
+import { isObject } from "./is-object.ts";
 
 export const SUPPORTED_LOCKFILE_VERSION = "9.0";
 
@@ -60,10 +61,6 @@ export function parseResolvedVersion(value: string): string {
   // Strip pnpm peer-dependency decorations from importer "version" fields.
   const peerStart = value.indexOf("(");
   return peerStart === -1 ? value : value.slice(0, peerStart);
-}
-
-function isObject(x: unknown): x is Record<string, unknown> {
-  return typeof x === "object" && x !== null && !Array.isArray(x);
 }
 
 function appendToMultiMap<K, V>(map: Map<K, V[]>, key: K, value: V): void {
