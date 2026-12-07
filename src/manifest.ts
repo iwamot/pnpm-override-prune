@@ -1,4 +1,5 @@
 import { parse as parseYaml } from "yaml";
+import { isObject } from "./is-object.ts";
 import {
   DEFAULT_RELEASE_AGE_SETTINGS,
   type ReleaseAgeSettings,
@@ -58,10 +59,6 @@ export class MalformedManifestError extends Error {
   constructor(message: string, options?: ErrorOptions) {
     super(`malformed manifest: ${message}`, options);
   }
-}
-
-function isObject(x: unknown): x is Record<string, unknown> {
-  return typeof x === "object" && x !== null && !Array.isArray(x);
 }
 
 export function packageJsonMappingAt(

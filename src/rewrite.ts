@@ -1,13 +1,10 @@
 import { isMap, parseDocument } from "yaml";
+import { isObject } from "./is-object.ts";
 import {
   PACKAGE_JSON_CONTAINERS,
   type PackageJsonContainer,
   packageJsonMappingAt,
 } from "./manifest.ts";
-
-function isObject(x: unknown): x is Record<string, unknown> {
-  return typeof x === "object" && x !== null && !Array.isArray(x);
-}
 
 function detectJsonIndent(content: string): string | number {
   const match = content.match(/^([\t ]+)/m);
