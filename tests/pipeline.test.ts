@@ -454,6 +454,8 @@ describe("evaluateOverride", () => {
       ["^2.0.0", [1]],
       ["<1.0.0", []],
       ["1.0.0 || 2.0.0", [0, 1, 2]],
+      [">=0.5.0 <1.2.0", [0, 2]],
+      ["<=1.0.0", [0, 2]],
     ] as const;
     const floors = [
       [">=1.0.0", 0],
@@ -465,12 +467,17 @@ describe("evaluateOverride", () => {
       const selected = requirements.flatMap((entry, index) =>
         (mask & (1 << index)) !== 0 ? [{ ...entry, index }] : [],
       );
-      for (const transitive of [false, true]) {
+      // Each requirement comes from a workspace package, from a parent
+      // package, or, mixed, from one or the other by turns.
+      for (const mode of ["direct", "transitive", "mixed"] as const) {
+        const viaParent = (index: number) =>
+          mode === "transitive" || (mode === "mixed" && index % 2 === 1);
+        const parents = selected.filter(({ index }) => viaParent(index));
         const lockfile = makeLockfile(
-          transitive
+          parents.length > 0
             ? {
                 transitive: {
-                  foo: selected.map(({ index }) => ({
+                  foo: parents.map(({ index }) => ({
                     parent: `parent${index}@1.0.0`,
                     resolved: "1.0.0",
                   })),
@@ -497,18 +504,21 @@ describe("evaluateOverride", () => {
           ),
         ]);
         if (selected.length === 0) registry.delete("foo");
-        const direct: WorkspaceDirectDeps = transitive
-          ? NO_DIRECT
-          : new Map([
-              [
-                "foo",
-                selected.map(({ spec, index }) => ({
-                  importerKey: `packages/${index}`,
-                  depType: "dependencies" as const,
-                  spec,
-                })),
-              ],
-            ]);
+        const direct: WorkspaceDirectDeps =
+          mode === "transitive"
+            ? NO_DIRECT
+            : new Map([
+                [
+                  "foo",
+                  selected
+                    .filter(({ index }) => !viaParent(index))
+                    .map(({ spec, index }) => ({
+                      importerKey: `packages/${index}`,
+                      depType: "dependencies" as const,
+                      spec,
+                    })),
+                ],
+              ]);
         for (const [selector, matches] of selectors) {
           const matching = selected.filter(({ index }) =>
             matches.some((match) => match === index),
@@ -544,32 +554,6 @@ describe("evaluateOverride", () => {
     }
   });
 
-  it("prunes versioned key when the natural resolution under intersecting specs satisfies the spec", () => {
-    // Mirrors the pnpm/pnpm#5949 scenario: parent ^5.0.0 intersects selector
-    // <5.1.2; natural resolution under that parent spec is 5.1.5, which
-    // already meets the override floor >=5.1.2.
-    const lockfile = makeLockfile({});
-    const direct = makeWorkspaceDirectDeps({ "glob-parent": "^5.0.0" });
-    const registry = new Map<string, PackageMetadata>([
-      [
-        "glob-parent",
-        makeMetadata("glob-parent", {
-          "5.0.0": {},
-          "5.1.0": {},
-          "5.1.2": {},
-          "5.1.5": {},
-        }),
-      ],
-    ]);
-    const result = evaluateOverride(
-      PKG_OVERRIDE("glob-parent@<5.1.2", ">=5.1.2"),
-      lockfile,
-      direct,
-      registry,
-    );
-    expect(result).toEqual({ status: "prune", value: "5.1.5" });
-  });
-
   it("treats parent specs that fail intersects() as non-matching (prunes when only such specs remain)", () => {
     // Registry returns a non-semver parent dep spec (e.g., a git url).
     // intersects() throws on it; we catch and skip the parent. With no
@@ -595,95 +579,6 @@ describe("evaluateOverride", () => {
       registry,
     );
     expect(result).toEqual({ status: "prune", value: "(selector miss)" });
-  });
-
-  it("evaluates the lodash 6-entry audit-fix pattern against a single dependency tree", () => {
-    // Models the user-flagged scenario where pnpm audit --fix has accreted
-    // multiple overrides for the same package. Workspace requests ^4.0.0;
-    // registry's latest in 4.x is 4.17.21. We expect each entry to fall out
-    // independently per the per-entry rule.
-    const lockfile = makeLockfile({});
-    const direct = makeWorkspaceDirectDeps({ lodash: "^4.0.0" });
-    const registry = new Map<string, PackageMetadata>([
-      [
-        "lodash",
-        makeMetadata("lodash", {
-          "3.10.1": {},
-          "4.0.0": {},
-          "4.17.10": {},
-          "4.17.19": {},
-          "4.17.21": {},
-        }),
-      ],
-    ]);
-    const evaluate = (key: string, spec: string) =>
-      evaluateOverride(PKG_OVERRIDE(key, spec), lockfile, direct, registry);
-    // V = max(^4.0.0) = 4.17.21
-    // Selector <4.17.21: V doesn't satisfy -> override doesn't intersect for parent? Actually
-    // ^4.0.0 (>=4.0.0 <5.0.0) DOES intersect <4.17.21, so per-parent natural is 4.17.21 itself.
-    // 4.17.21 satisfies >=4.17.21 -> PRUNE.
-    expect(evaluate("lodash@<4.17.21", ">=4.17.21")).toEqual({
-      status: "prune",
-      value: "4.17.21",
-    });
-    // Selector >=3.7.0 <4.17.19 intersects ^4.0.0 (>=4.0.0 <4.17.19 region).
-    // Natural under intersecting parent is still max(^4.0.0) = 4.17.21,
-    // which satisfies >=4.17.19 -> PRUNE.
-    expect(evaluate("lodash@>=3.7.0 <4.17.19", ">=4.17.19")).toEqual({
-      status: "prune",
-      value: "4.17.21",
-    });
-    // Selector >=4.0.0 <4.17.21 intersects ^4.0.0; natural 4.17.21
-    // satisfies >=4.17.21 -> PRUNE.
-    expect(evaluate("lodash@>=4.0.0 <4.17.21", ">=4.17.21")).toEqual({
-      status: "prune",
-      value: "4.17.21",
-    });
-    // Selector >=4.0.0 <=4.17.22 intersects ^4.0.0; natural 4.17.21
-    // does NOT satisfy >=4.17.23 -> KEEP.
-    expect(evaluate("lodash@>=4.0.0 <=4.17.22", ">=4.17.23")).toEqual({
-      status: "keep",
-      value: "4.17.21",
-    });
-    // Selector >=4.0.0 <=4.17.23 intersects ^4.0.0; natural 4.17.21
-    // does NOT satisfy >=4.18.0 -> KEEP.
-    expect(evaluate("lodash@>=4.0.0 <=4.17.23", ">=4.18.0")).toEqual({
-      status: "keep",
-      value: "4.17.21",
-    });
-    // Selector <=4.17.23 intersects ^4.0.0; natural 4.17.21 doesn't satisfy
-    // >=4.18.0 -> KEEP.
-    expect(evaluate("lodash@<=4.17.23", ">=4.18.0")).toEqual({
-      status: "keep",
-      value: "4.17.21",
-    });
-  });
-
-  it("keeps when conflicting specs would force a per-importer downgrade", () => {
-    const lockfile = makeLockfile({
-      transitive: {
-        foo: [{ parent: "parentA@1.0.0", resolved: "1.5.0" }],
-      },
-    });
-    const direct = makeWorkspaceDirectDeps({ foo: "1.0.0" });
-    const registry = new Map<string, PackageMetadata>([
-      ["parentA", makeMetadata("parentA", { "1.0.0": { foo: "^1.5.0" } })],
-      [
-        "foo",
-        makeMetadata("foo", {
-          "1.0.0": {},
-          "1.5.0": {},
-          "2.0.0": {},
-        }),
-      ],
-    ]);
-    const result = evaluateOverride(
-      PKG_OVERRIDE("foo", ">=2.0.0"),
-      lockfile,
-      direct,
-      registry,
-    );
-    expect(result).toEqual({ status: "keep", value: "1.0.0" });
   });
 });
 
