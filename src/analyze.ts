@@ -86,10 +86,7 @@ export function hasProtocolPrefix(spec: string): boolean {
 }
 
 export type SkipReason =
-  | "nested-key"
-  | "unsupported-selector"
-  | "protocol-spec"
-  | "non-lower-bound";
+  "nested-key" | "unsupported-selector" | "protocol-spec" | "non-lower-bound";
 
 export type Categorization =
   | {
