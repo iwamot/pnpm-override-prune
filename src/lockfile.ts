@@ -31,6 +31,8 @@ export interface ParentRequirement {
 export interface Lockfile {
   readonly version: string;
   readonly importerPaths: readonly string[];
+  /** Resolved version per dependency name, for each importer. */
+  readonly importerVersions: ReadonlyMap<string, ReadonlyMap<string, string>>;
   readonly transitiveParents: ReadonlyMap<string, readonly ParentRequirement[]>;
 }
 
@@ -78,6 +80,30 @@ function extractImporterPaths(raw: Record<string, unknown>): readonly string[] {
     return [];
   }
   return Object.keys(importers);
+}
+
+function extractImporterVersions(
+  raw: Record<string, unknown>,
+): ReadonlyMap<string, ReadonlyMap<string, string>> {
+  const importers = isObject(raw.importers) ? raw.importers : {};
+  return new Map(
+    Object.entries(importers).map(([path, importer]) => {
+      const versions = new Map<string, string>();
+      for (const depField of [
+        "dependencies",
+        "devDependencies",
+        "optionalDependencies",
+      ]) {
+        const deps = isObject(importer) ? importer[depField] : undefined;
+        for (const [name, dep] of Object.entries(isObject(deps) ? deps : {})) {
+          if (isObject(dep) && typeof dep.version === "string") {
+            versions.set(name, parseResolvedVersion(dep.version));
+          }
+        }
+      }
+      return [path, versions] as const;
+    }),
+  );
 }
 
 function extractTransitiveParents(
@@ -154,6 +180,7 @@ export function parseLockfile(content: string): Lockfile {
   return {
     version,
     importerPaths: extractImporterPaths(parsed),
+    importerVersions: extractImporterVersions(parsed),
     transitiveParents: extractTransitiveParents(parsed),
   };
 }
