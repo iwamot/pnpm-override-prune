@@ -22,8 +22,8 @@ Example output:
 
 ```
 === pnpm-workspace.yaml (2 entries) ===
-[PRUNE] @xmldom/xmldom >=0.9.10  0.9.10
-[PRUNE] postcss >=8.5.10         8.5.12
+[PRUNE] @xmldom/xmldom ^0.9.10  0.9.10
+[PRUNE] postcss >=8.5.10        8.5.12
 
 Run with --fix to prune entries marked [PRUNE].
 ```
@@ -44,7 +44,7 @@ A common reason to reach for these is CVE mitigation: a vulnerability is disclos
 
 Once they do, the entry is no longer doing anything — but it's easy to forget which ones are still load-bearing. Stale overrides become a judgment cost at every audit or upgrade ("is this still needed, or just history?").
 
-`pnpm-override-prune` answers that mechanically: it checks whether each entry's lower bound is already satisfied by what the npm registry would resolve without the override.
+`pnpm-override-prune` answers that mechanically: it checks whether what the npm registry would resolve without the override already meets each entry's specifier.
 
 ## How it works
 
@@ -53,7 +53,32 @@ For each override target, the tool gathers the specs that constrain it without t
 - direct importer specs read from each workspace `package.json` (the lockfile's importer specifiers are skipped because pnpm rewrites them to the override value)
 - parent-package metadata fetched from the npm registry for transitive parents (see [Registry configuration](#registry-configuration)); the tool asks for the abbreviated form, which carries the dependency fields without readmes and other per-version metadata
 
-For each spec it computes the version pnpm would resolve that spec to on its own: the `latest` tag when it satisfies the spec, otherwise the highest satisfying version, and in either case a non-deprecated version instead of a deprecated one when the spec allows one. pnpm 11.28.13 and 12.23.0 skip a deprecated `latest` this way; earlier pnpm and aube keep it, which lands on a version at least as high, so an entry reported as prunable is prunable for them too. The reported version is the **lowest** of those — the worst case some consumer would land on if the override were removed. If that version already meets the override's lower bound, the entry is `[PRUNE]`; otherwise `[KEEP]`.
+For each spec it computes the version pnpm would resolve that spec to on its own: the `latest` tag when it satisfies the spec, otherwise the highest satisfying version, and in either case a non-deprecated version instead of a deprecated one when the spec allows one. pnpm 11.28.13 and 12.23.0 skip a deprecated `latest` this way; earlier pnpm and aube keep it, which lands on a version at least as high, so an entry reported as prunable is prunable for them too. A `latest` spec resolves to the tag's version.
+
+An entry is `[PRUNE]` when both of these hold for every one of those specs, and `[KEEP]` otherwise:
+
+- The version it resolves to satisfies the override's specifier.
+- It can't go past the override's upper bound, if there is one. Removing the only thing that enforces an upper bound is unsafe, even while no published version crosses it.
+
+With 2.5.0 as the newest version of a package, for example:
+
+| Override | Spec without the override | Resolves to | Verdict |
+|---|---|---|---|
+| `^2.1.0` | `^2.0.0` | 2.5.0 | `[PRUNE]` |
+| `^2.1.0` | `~2.0.0` | 2.0.9 | `[KEEP]`: below the override |
+| `^2.1.0` | `>=2.0.0` | 2.5.0 | `[KEEP]`: 3.0.0 could come in later |
+| `>=2.1.0` | `>=2.0.0` | 2.5.0 | `[PRUNE]`: no upper bound to protect |
+| `2.5.0` | `^2.0.0` | 2.5.0 | `[KEEP]`: 2.5.1 could come in later |
+
+The reported version is the lowest one for `[PRUNE]`, and the one that decided the verdict for `[KEEP]`.
+
+Pruning an entry can lower an installed version, as long as the lower one still satisfies the override's specifier. Such an entry is reported with both versions:
+
+```
+[PRUNE] lodash ^2.1.0  2.5.0 -> 2.1.9 (downgrade)
+```
+
+To hold on to the newer version, raise the lower bound of the override (here, to `^2.5.0`) before running `--fix`.
 
 Versions younger than [`minimumReleaseAge`](https://pnpm.io/settings/dependency-resolution#minimumreleaseage) are not candidates, as they wouldn't be for pnpm either. The setting and `minimumReleaseAgeExclude` are read from `pnpm-workspace.yaml` / `aube-workspace.yaml`; when unset, pnpm 11's default of one day applies (set `minimumReleaseAge: 0` for older pnpm). The `latest` tag is likewise moved back to the newest mature version, and when no mature version satisfies a spec, the newest one is used, as pnpm does outside strict mode. Publish dates come from the full packument, fetched only for override targets the registry changed since the cutoff.
 
@@ -67,8 +92,8 @@ Versions younger than [`minimumReleaseAge`](https://pnpm.io/settings/dependency-
   - `pnpm-workspace.yaml` or `aube-workspace.yaml` &rarr; top-level `overrides:`
 - A location that some supported package managers skip gets a note under its section header: pnpm 11 and later read neither `pnpm.overrides` nor `resolutions`, and only aube reads top-level `overrides`, `aube.overrides` and `aube-workspace.yaml`. The entries there are still audited, since the managers that read the location apply them.
 - When a key appears in more than one of these locations, each is reported independently. Which one wins at install time depends on the package manager, but stale duplicates in the other locations are easy to overlook.
-- Only specifiers using `>=` and/or `>` are checked. Exact pins (`1.2.3`), caret (`^1.2.3`), tilde (`~1.2.3`), and bounded ranges are skipped — removing an intentional upper bound is unsafe.
-- Versioned keys like `"glob-parent@<5.1.2": ">=5.1.2"` (the form `pnpm audit --fix` typically emits) are evaluated. The selector is matched against each parent's requested spec via [`semver.intersects`](https://github.com/npm/node-semver#ranges-1) — the rule pnpm itself uses since [pnpm/pnpm#6904](https://github.com/pnpm/pnpm/pull/6904).
+- Any semver range (`>=1.2.3`, `^1.2.3`, `~1.2.3`, `>=1.2.3 <2.0.0`, ...), an exact version (`1.2.3`), and `latest` are checked. Other specifiers are skipped.
+- Versioned keys like `"glob-parent@<5.1.2": "^5.1.2"` (the form `pnpm audit --fix` typically emits) are evaluated. The selector is matched against each parent's requested spec via [`semver.intersects`](https://github.com/npm/node-semver#ranges-1) — the rule pnpm itself uses since [pnpm/pnpm#6904](https://github.com/pnpm/pnpm/pull/6904).
 - Lockfile must be `pnpm-lock.yaml` or `aube-lock.yaml` at `lockfileVersion: '9.0'` (pnpm 9+ / aube). Older formats are not supported in this release.
 
 ## Registry configuration
@@ -84,8 +109,8 @@ Scoped registries (`@myorg:registry=https://npm.example.com/`) take precedence f
 
 ## Known limitations
 
-- Skips values using non-semver protocols (`catalog:`, `workspace:`, `file:`, `link:`, `portal:`, `npm:`, `github:`, `git`-prefixed, `http:` / `https:`).
-- Skips entries whose target is a direct dependency declared with such a protocol in any workspace `package.json` (e.g. `"lodash": "catalog:"`), reported as `[SKIP] (constrained by catalog: spec)`. That spec does constrain the target, but its range isn't visible to the tool, so no verdict is computed rather than treating the entry as unused.
+- Skips values using non-semver protocols (`catalog:`, `workspace:`, `file:`, `link:`, `portal:`, `npm:`, `github:`, `git`-prefixed, `http:` / `https:`) and dist-tags other than `latest`.
+- Skips entries whose target is declared with such a value in any workspace `package.json` or by a parent package (e.g. `"lodash": "catalog:"`), reported as `[SKIP] (constrained by catalog: spec)`. That spec does constrain the target, but its range isn't visible to the tool, so no verdict is computed rather than treating the entry as unused.
 - Skips nested-key overrides like `"parent>child": "1.2.3"`, including npm's object form `"parent": { "child": "1.2.3" }` (reported as `parent>child`). Only flat `name &rarr; spec` mappings are evaluated.
 - Skips versioned keys whose selector isn't a parseable semver range (e.g., `"foo@latest": ">=1.0.0"`). pnpm itself falls back to literal-string matching for such selectors, so they're rarely effective; verdict is left for human review.
 - Each override entry is evaluated independently. When multiple entries target the same package (e.g., several `lodash@...` rows from cumulative `pnpm audit --fix` runs), the tool won't propose consolidating them into a single stronger entry — it only marks each one prunable when its own selector/spec combination is a no-op against the natural resolution.

@@ -17,6 +17,7 @@ import { createReleasePolicy } from "../src/release-age.ts";
 
 function makeLockfile(args: {
   transitive?: Record<string, readonly { parent: string; resolved: string }[]>;
+  installed?: Record<string, Record<string, string>>;
 }): Lockfile {
   const transMap = new Map<
     string,
@@ -34,6 +35,12 @@ function makeLockfile(args: {
   return {
     version: "9.0",
     importerPaths: ["."],
+    importerVersions: new Map(
+      Object.entries(args.installed ?? {}).map(([path, versions]) => [
+        path,
+        new Map(Object.entries(versions)),
+      ]),
+    ),
     transitiveParents: transMap,
   };
 }
@@ -84,15 +91,17 @@ const PKG_OVERRIDE = (key: string, spec: string): Override => ({
 });
 
 describe("gatherSpecsForTarget", () => {
-  it("collects each target's direct and transitive constraints while separating direct protocols", () => {
+  it("collects each target's direct and transitive constraints while separating specs it cannot resolve", () => {
     const directCases = [
       { spec: "^1.0.0", protocol: false },
       { spec: "workspace:*", protocol: true },
       { spec: "catalog:", protocol: true },
+      { spec: "latest", protocol: false },
     ];
     const parentCases = [
       { name: "@scope/parent", version: "1.0.0", spec: "^1.0.0" },
       { name: "parentB", version: "2.0.0", spec: "<3.0.0" },
+      { name: "parentC", version: "3.0.0", spec: "npm:other@^1.0.0" },
     ];
     for (const target of ["foo", "@scope/target"]) {
       for (const decoration of ["", "(peer@4.0.0)"]) {
@@ -134,6 +143,8 @@ describe("gatherSpecsForTarget", () => {
               (_, index) => (parentMask & (1 << index)) !== 0,
             );
             const lockfile = makeLockfile({
+              // The first importer alone has a recorded version.
+              installed: { "packages/0": { [target]: "4.0.0" } },
               transitive: {
                 [target]: selectedParents.map(({ name, version }) => ({
                   parent: `${name}@${version}${decoration}`,
@@ -147,24 +158,29 @@ describe("gatherSpecsForTarget", () => {
               direct,
               registry,
             );
-            expect(new Set(actual.specs)).toEqual(
-              new Set([
-                ...selectedDirect
-                  .filter(({ protocol }) => !protocol)
-                  .map(({ spec }) => spec),
-                ...selectedParents.map(({ spec }) => spec),
-              ]),
-            );
-            expect(new Set(actual.protocolSpecs)).toEqual(
-              new Set(
-                selectedDirect
-                  .filter(({ protocol }) => protocol)
-                  .map(({ spec }) => spec),
-              ),
-            );
+            const all = [
+              ...selectedDirect.map(({ spec, protocol }, index) => ({
+                spec,
+                installed: index === 0 ? "4.0.0" : null,
+                resolvable: !protocol,
+              })),
+              ...selectedParents.map(({ spec }) => ({
+                spec,
+                installed: "5.0.0",
+                resolvable: !spec.startsWith("npm:"),
+              })),
+            ];
+            expect(actual).toEqual({
+              requirements: all
+                .filter(({ resolvable }) => resolvable)
+                .map(({ spec, installed }) => ({ spec, installed })),
+              unresolvableSpecs: all
+                .filter(({ resolvable }) => !resolvable)
+                .map(({ spec }) => spec),
+            });
             expect(
               gatherSpecsForTarget("absent", lockfile, direct, registry),
-            ).toEqual({ specs: [], protocolSpecs: [] });
+            ).toEqual({ requirements: [], unresolvableSpecs: [] });
           }
         }
       }
@@ -225,10 +241,10 @@ describe("gatherSpecsForTarget", () => {
             direct,
             registry,
           );
-          expect(new Set(actual.specs)).toEqual(
+          expect(new Set(actual.requirements.map(({ spec }) => spec))).toEqual(
             new Set(withUsable ? ["^3.0.0", "^2.0.0"] : []),
           );
-          expect(new Set(actual.protocolSpecs)).toEqual(
+          expect(new Set(actual.unresolvableSpecs)).toEqual(
             new Set(withUsable ? ["workspace:*"] : []),
           );
         }
@@ -243,7 +259,7 @@ describe("evaluateOverride", () => {
       ["foo>bar", ">=1.0.0", "(nested key)"],
       ["foo@latest", ">=1.0.0", "(unsupported selector)"],
       ["foo", "catalog:default", "(protocol spec)"],
-      ["foo", "^1.0.0", "(non-lower-bound)"],
+      ["foo", "next", "(unsupported spec)"],
     ] as const;
     const lockfile = makeLockfile({
       transitive: {
@@ -362,7 +378,7 @@ describe("evaluateOverride", () => {
     expect(result).toEqual({ status: "error", value: "(registry miss)" });
   });
 
-  it("keeps protocol-constrained overrides for review and lists each protocol once in encounter order", () => {
+  it("leaves overrides with an unresolvable constraint for review and lists each protocol once in encounter order", () => {
     const protocols = [
       ["catalog:default", "catalog:"],
       ["workspace:*", "workspace:"],
@@ -375,6 +391,8 @@ describe("evaluateOverride", () => {
       ["git+ssh://host/repo.git", "git+ssh:"],
       ["http://host/pkg.tgz", "http:"],
       ["https://host/pkg.tgz", "https:"],
+      ["user/repo", "user/repo"],
+      ["next", "next"],
     ] as const;
     for (const first of protocols) {
       for (const second of [null, ...protocols]) {
@@ -554,15 +572,122 @@ describe("evaluateOverride", () => {
     }
   });
 
-  it("treats parent specs that fail intersects() as non-matching (prunes when only such specs remain)", () => {
-    // Registry returns a non-semver parent dep spec (e.g., a git url).
-    // intersects() throws on it; we catch and skip the parent. With no
-    // intersecting parents the override is inert -> selector miss.
-    const lockfile = makeLockfile({
-      transitive: {
-        foo: [{ parent: "parentA@1.0.0", resolved: "1.0.0" }],
-      },
-    });
+  it("prunes exactly when no version published now or later takes a consumer outside the override", () => {
+    const versions = [
+      "2.0.9",
+      "2.1.0",
+      "2.1.9",
+      "2.1.10",
+      "2.5.0",
+      "2.6.0",
+      "3.0.0",
+      "3.1.0",
+      "4.0.0",
+    ];
+    const publishable = [0, 1, 2, 4, 6];
+    // First and last member of each spec, independent of semver parsing.
+    // `latest` follows the highest published version.
+    const specs: readonly (readonly [string, readonly [number, number]])[] = [
+      [">=2.1.0", [1, 8]],
+      ["^2.1.0", [1, 5]],
+      ["^2.3.0", [4, 5]],
+      ["~2.1.0", [1, 3]],
+      ["~2.0.0", [0, 0]],
+      ["2.1.0", [1, 1]],
+      ["<3.0.0", [0, 5]],
+      ["<=2.5.0", [0, 4]],
+      [">=2.0.0 <3.0.0", [0, 5]],
+      ["2.x", [0, 5]],
+      ["^2.1.0 || ^3.0.0", [1, 7]],
+      ["*", [0, 8]],
+      ["latest", [0, 8]],
+    ];
+    for (let mask = 1; mask < 2 ** publishable.length; mask++) {
+      const published = publishable.filter((_, i) => (mask & (1 << i)) !== 0);
+      const upcoming = versions.flatMap((_, i) =>
+        published.includes(i) ? [] : [i],
+      );
+      const foo: PackageMetadata = {
+        ...makeMetadata(
+          "foo",
+          Object.fromEntries(published.map((i) => [versions[i] ?? "", {}])),
+        ),
+        latest: versions[Math.max(...published)] ?? null,
+      };
+      const registry = new Map([["foo", foo]]);
+      // "outside" and "inside" say where the consumer lands; "absent" means
+      // no version satisfies it, which constrains nothing.
+      const landing = (
+        [spec, [first, last]]: (typeof specs)[number],
+        [from, to]: readonly [number, number],
+        available: readonly number[],
+      ) => {
+        const pick = available
+          .filter((i) => i >= from && i <= to)
+          .reduce((a, b) => Math.max(a, b), -1);
+        if (pick === -1) return "absent";
+        const inside =
+          spec === "latest"
+            ? pick === Math.max(...available)
+            : pick >= first && pick <= last;
+        return inside ? "inside" : "outside";
+      };
+      for (const override of specs) {
+        const stays = (consumer: (typeof specs)[number]) => {
+          const now = landing(override, consumer[1], published);
+          return (
+            now === "absent" ||
+            (now === "inside" &&
+              upcoming.every(
+                (next) =>
+                  landing(override, consumer[1], [...published, next]) ===
+                  "inside",
+              ))
+          );
+        };
+        for (const a of specs) {
+          for (const b of specs) {
+            const direct: WorkspaceDirectDeps = new Map([
+              [
+                "foo",
+                [a, b].map(([spec], index) => ({
+                  importerKey: `packages/${index}`,
+                  depType: "dependencies" as const,
+                  spec,
+                })),
+              ],
+            ]);
+            const { status } = evaluateOverride(
+              PKG_OVERRIDE("foo", override[0]),
+              makeLockfile({}),
+              direct,
+              registry,
+            );
+            const expected = stays(a) && stays(b) ? "prune" : "keep";
+            if (status !== expected) {
+              throw new Error(
+                `${override[0]} with ${a[0]} and ${b[0]} on ${published.map((i) => versions[i])}: ${status}, expected ${expected}`,
+              );
+            }
+          }
+        }
+      }
+    }
+  });
+
+  it("treats latest as outside every selector", () => {
+    const registry = new Map([["foo", makeMetadata("foo", { "1.0.0": {} })]]);
+    expect(
+      evaluateOverride(
+        PKG_OVERRIDE("foo@<2.0.0", "^2.0.0"),
+        makeLockfile({}),
+        makeWorkspaceDirectDeps({ foo: "latest" }),
+        registry,
+      ),
+    ).toEqual({ status: "prune", value: "(selector miss)" });
+  });
+
+  it("leaves an override for review when a parent's spec cannot be resolved", () => {
     const registry = new Map<string, PackageMetadata>([
       [
         "parentA",
@@ -572,13 +697,23 @@ describe("evaluateOverride", () => {
       ],
       ["foo", makeMetadata("foo", { "1.0.0": {} })],
     ]);
-    const result = evaluateOverride(
-      PKG_OVERRIDE("foo@<2.0.0", ">=1.5.0"),
-      lockfile,
-      NO_DIRECT,
-      registry,
-    );
-    expect(result).toEqual({ status: "prune", value: "(selector miss)" });
+    for (const key of ["foo", "foo@<2.0.0"]) {
+      expect(
+        evaluateOverride(
+          PKG_OVERRIDE(key, ">=1.5.0"),
+          makeLockfile({
+            transitive: {
+              foo: [{ parent: "parentA@1.0.0", resolved: "1.0.0" }],
+            },
+          }),
+          NO_DIRECT,
+          registry,
+        ),
+      ).toEqual({
+        status: "skip",
+        value: "(constrained by git+https: spec)",
+      });
+    }
   });
 });
 
@@ -600,7 +735,8 @@ describe("registry package collection", () => {
         override: PKG_OVERRIDE(`${target}@<2.0.0`, ">=1.0.0"),
         active: true,
       },
-      { target, override: PKG_OVERRIDE(target, "^1.0.0"), active: false },
+      { target, override: PKG_OVERRIDE(target, "^1.0.0"), active: true },
+      { target, override: PKG_OVERRIDE(target, "next"), active: false },
       {
         target,
         override: PKG_OVERRIDE(`${target}>child`, ">=1.0.0"),

@@ -1,5 +1,8 @@
 import { compare, major, maxSatisfying, minor, patch, satisfies } from "semver";
 
+/** The one dist-tag the tool resolves. */
+export const LATEST_TAG = "latest";
+
 /** The versions a spec may resolve to, with what pnpm's picker reads. */
 export interface VersionPool {
   readonly versions: readonly string[];
@@ -23,10 +26,14 @@ function maxSatisfyingIn(
  * `pickVersionByVersionRange` from 11.28.13 and 12.23.0, which skip a
  * deprecated `latest` as well; earlier pnpm and aube keep it, and land on a
  * version at least as high as this one, so an entry this reads as prunable is
- * prunable for them too.
+ * prunable for them too. The tag itself as a spec is taken as is, deprecated
+ * or not.
  */
 export function pickVersion(spec: string, pool: VersionPool): string | null {
   const latest = pool.latest;
+  if (spec === LATEST_TAG) {
+    return latest;
+  }
   if (latest !== null && (spec === "*" || satisfies(latest, spec))) {
     return nonDeprecatedPick(spec, pool, latest) ?? latest;
   }
@@ -73,39 +80,39 @@ function sameReleaseAs(a: string, b: string): boolean {
   );
 }
 
+/** A spec some consumer of the package declares. */
+export interface Requirement {
+  readonly spec: string;
+  /** What the lockfile installs for that consumer; null when not recorded. */
+  readonly installed: string | null;
+}
+
+export interface Resolution extends Requirement {
+  readonly version: string;
+}
+
 /**
- * For each importer/parent spec, compute the version that spec would resolve
- * to on its own. Return the lowest of those — i.e. the worst-case version some
- * consumer would land on if the override were removed.
- *
- * pnpm doesn't always hoist to a single version; when specs disagree, multiple
- * versions get installed. Reporting the lowest means PRUNE only when *every*
- * consumer would land at or above the override floor.
+ * For each importer/parent requirement, compute the version its spec would
+ * resolve to on its own, i.e. where that consumer would land if the override
+ * were removed. pnpm doesn't always hoist to a single version; when specs
+ * disagree, multiple versions get installed.
  *
  * `candidates` holds the versions the release-age policy admits; `fallback`
  * holds every published version. A spec no candidate satisfies resolves
  * from the fallback, as pnpm does outside strict mode.
  *
- * Returns null when there are no parent specs or no versions. Specs that no
- * version satisfies are skipped (treated as inert constraints).
+ * Specs that no version satisfies are left out (treated as inert
+ * constraints).
  */
-export function computeNaturalResolution(
-  parentSpecs: readonly string[],
+export function computeNaturalResolutions(
+  requirements: readonly Requirement[],
   candidates: VersionPool,
   fallback: VersionPool = candidates,
-): string | null {
-  if (parentSpecs.length === 0 || fallback.versions.length === 0) {
-    return null;
-  }
-  let lowest: string | null = null;
-  for (const spec of parentSpecs) {
-    const picked = pickVersion(spec, candidates) ?? pickVersion(spec, fallback);
-    if (picked === null) {
-      continue;
-    }
-    if (lowest === null || compare(picked, lowest) < 0) {
-      lowest = picked;
-    }
-  }
-  return lowest;
+): readonly Resolution[] {
+  return requirements.flatMap((requirement) => {
+    const version =
+      pickVersion(requirement.spec, candidates) ??
+      pickVersion(requirement.spec, fallback);
+    return version === null ? [] : [{ ...requirement, version }];
+  });
 }

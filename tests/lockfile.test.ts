@@ -190,6 +190,44 @@ describe("parseLockfile", () => {
     }
   });
 
+  it("records what each importer installs, by dependency name", () => {
+    const lf = parseLockfile(
+      stringify({
+        lockfileVersion: "9.0",
+        importers: {
+          ".": {
+            dependencies: {
+              foo: { specifier: "^1.0.0", version: "1.2.0(peer@2.0.0)" },
+              "no-version": { specifier: "^1.0.0" },
+              malformed: "1.0.0",
+            },
+            devDependencies: { bar: { specifier: "*", version: "3.0.0" } },
+            optionalDependencies: "not-a-map",
+          },
+          "packages/a": {
+            optionalDependencies: {
+              foo: { specifier: "^2.0.0", version: "2.0.0" },
+            },
+          },
+          "packages/b": null,
+        },
+      }),
+    );
+    expect(lf.importerVersions).toEqual(
+      new Map([
+        [
+          ".",
+          new Map([
+            ["foo", "1.2.0"],
+            ["bar", "3.0.0"],
+          ]),
+        ],
+        ["packages/a", new Map([["foo", "2.0.0"]])],
+        ["packages/b", new Map()],
+      ]),
+    );
+  });
+
   it("rejects unsupported version values and reports the original string or a missing-version marker", () => {
     const versions = [
       [undefined, null],
@@ -234,6 +272,7 @@ describe("parseLockfile", () => {
     const lf = parseLockfile("lockfileVersion: '9.0'\n");
     expect(lf.transitiveParents.size).toBe(0);
     expect(lf.importerPaths).toEqual([]);
+    expect(lf.importerVersions.size).toBe(0);
   });
 });
 

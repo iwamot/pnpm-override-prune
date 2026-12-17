@@ -2,7 +2,7 @@ import { intersects } from "semver";
 import {
   categorize,
   classify,
-  hasProtocolPrefix,
+  isResolvableSpec,
   type Result,
   type SkipReason,
 } from "./analyze.ts";
@@ -14,7 +14,12 @@ import {
   publishedPool,
   type ReleasePolicy,
 } from "./release-age.ts";
-import { computeNaturalResolution } from "./resolve.ts";
+import {
+  computeNaturalResolutions,
+  LATEST_TAG,
+  pickVersion,
+  type Requirement,
+} from "./resolve.ts";
 
 export interface AuditEntry {
   readonly override: Override;
@@ -29,8 +34,8 @@ function skipReasonToValue(reason: SkipReason): string {
       return "(unsupported selector)";
     case "protocol-spec":
       return "(protocol spec)";
-    case "non-lower-bound":
-      return "(non-lower-bound)";
+    case "unsupported-spec":
+      return "(unsupported spec)";
   }
 }
 
@@ -42,14 +47,15 @@ function skipReasonToValue(reason: SkipReason): string {
 export type RegistryData = ReadonlyMap<string, PackageMetadata | null>;
 
 export interface GatheredSpecs {
-  /** Semver specs that constrain the target without the override applied. */
-  readonly specs: readonly string[];
+  /** What constrains the target without the override applied. */
+  readonly requirements: readonly Requirement[];
   /**
-   * Direct importer specs using a non-semver protocol (`catalog:`,
-   * `workspace:`, ...). They do constrain the target, but the tool cannot
-   * turn them into a range, so the natural resolution is unknowable.
+   * Specs that are neither a semver range nor `latest` (`catalog:`,
+   * `workspace:`, a git URL, another dist-tag, ...). They do constrain the
+   * target, but the tool cannot tell which version they resolve to, so the
+   * natural resolution is unknowable.
    */
-  readonly protocolSpecs: readonly string[];
+  readonly unresolvableSpecs: readonly string[];
 }
 
 export function gatherSpecsForTarget(
@@ -58,16 +64,12 @@ export function gatherSpecsForTarget(
   workspaceDirectDeps: WorkspaceDirectDeps,
   registryData: RegistryData,
 ): GatheredSpecs {
-  const specs: string[] = [];
-  const protocolSpecs: string[] = [];
+  const all: Requirement[] = [];
   const direct = workspaceDirectDeps.get(target);
   if (direct !== undefined) {
     for (const dep of direct) {
-      if (hasProtocolPrefix(dep.spec)) {
-        protocolSpecs.push(dep.spec);
-        continue;
-      }
-      specs.push(dep.spec);
+      const versions = lockfile.importerVersions.get(dep.importerKey);
+      all.push({ spec: dep.spec, installed: versions?.get(target) ?? null });
     }
   }
   const parents = lockfile.transitiveParents.get(target);
@@ -89,10 +91,15 @@ export function gatherSpecsForTarget(
       if (spec === undefined) {
         continue;
       }
-      specs.push(spec);
+      all.push({ spec, installed: parent.resolvedVersion });
     }
   }
-  return { specs, protocolSpecs };
+  return {
+    requirements: all.filter(({ spec }) => isResolvableSpec(spec)),
+    unresolvableSpecs: all.flatMap(({ spec }) =>
+      isResolvableSpec(spec) ? [] : [spec],
+    ),
+  };
 }
 
 function protocolOf(spec: string): string {
@@ -125,40 +132,37 @@ export function evaluateOverride(
   if (failed.length > 0) {
     return { status: "error", value: `(fetch failed: ${failed.join(", ")})` };
   }
-  const { specs: allSpecs, protocolSpecs } = gatherSpecsForTarget(
+  const { requirements: all, unresolvableSpecs } = gatherSpecsForTarget(
     cat.name,
     lockfile,
     workspaceDirectDeps,
     registryData,
   );
-  // A protocol-prefixed direct dep still constrains the target, but its
-  // range is not visible here. Any verdict computed from the remaining
-  // specs would describe a different tree, so leave it for human review.
-  if (protocolSpecs.length > 0) {
-    const protocols = Array.from(new Set(protocolSpecs.map(protocolOf)));
+  // Such a spec still constrains the target, but its range is not visible
+  // here. Any verdict computed from the remaining specs would describe a
+  // different tree, so leave it for human review.
+  if (unresolvableSpecs.length > 0) {
+    const protocols = Array.from(new Set(unresolvableSpecs.map(protocolOf)));
     return {
       status: "skip",
       value: `(constrained by ${protocols.join(", ")} spec)`,
     };
   }
-  if (allSpecs.length === 0) {
+  if (all.length === 0) {
     return { status: "prune", value: "(unused)" };
   }
   // pnpm fires a versioned-key override on parents whose requested spec
   // intersects the selector range (see pnpm/pnpm#6904). Drop parent specs
-  // that don't intersect — the override is inert for them.
+  // that don't intersect — the override is inert for them, as it is for
+  // `latest`, which is no range.
   const selector = cat.selector;
-  const specs =
+  const requirements =
     selector === null
-      ? allSpecs
-      : allSpecs.filter((s) => {
-          try {
-            return intersects(s, selector);
-          } catch {
-            return false;
-          }
-        });
-  if (specs.length === 0) {
+      ? all
+      : all.filter(
+          ({ spec }) => spec !== LATEST_TAG && intersects(spec, selector),
+        );
+  if (requirements.length === 0) {
     return { status: "prune", value: "(selector miss)" };
   }
   const targetMeta = registryData.get(cat.name);
@@ -170,8 +174,11 @@ export function evaluateOverride(
     releasePolicy === undefined
       ? published
       : admittedPool(targetMeta, releasePolicy, cat.name);
-  const natural = computeNaturalResolution(specs, candidates, published);
-  return classify(override.spec, natural);
+  return classify(
+    cat.spec,
+    computeNaturalResolutions(requirements, candidates, published),
+    pickVersion(LATEST_TAG, candidates) ?? pickVersion(LATEST_TAG, published),
+  );
 }
 
 function packagesForTarget(

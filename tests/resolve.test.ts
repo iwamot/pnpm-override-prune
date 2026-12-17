@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import {
-  computeNaturalResolution,
+  computeNaturalResolutions,
   pickVersion,
   type VersionPool,
 } from "../src/resolve.ts";
@@ -16,7 +16,7 @@ function pool(
   };
 }
 
-describe("computeNaturalResolution", () => {
+describe("computeNaturalResolutions", () => {
   it("resolves every parent against admitted versions before falling back to published versions", () => {
     const versions = ["1.2.3", "1.5.9", "1.6.0", "2.0.0", "10.0.0"];
     // Membership in this finite version domain is independent of semver parsing.
@@ -29,7 +29,12 @@ describe("computeNaturalResolution", () => {
       { spec: ">=20.0.0", members: [] },
       { spec: "not-a-spec", members: [] },
     ];
-    expect(computeNaturalResolution([">=1.0.0"], pool([]))).toBeNull();
+    expect(
+      computeNaturalResolutions(
+        [{ spec: ">=1.0.0", installed: null }],
+        pool([]),
+      ),
+    ).toEqual([]);
     // Neither malformed versions nor prereleases satisfy these stable ranges.
     const irrelevant = ["not-a-version", "100.0.0-beta.1"];
     // Each published stable version is absent, fallback-only, or admitted.
@@ -49,24 +54,22 @@ describe("computeNaturalResolution", () => {
         const parents = requirements.filter(
           (_, index) => (mask & (1 << index)) !== 0,
         );
-        const ranks = parents.flatMap(({ members }) => {
+        const expected = parents.flatMap(({ spec, members }) => {
           const rank =
             members.findLast((index) => availability[index] === 2) ??
             members.findLast((index) => availability[index] === 1);
-          return rank === undefined ? [] : [rank];
+          const version = rank === undefined ? undefined : versions[rank];
+          return version === undefined
+            ? []
+            : [{ spec, installed: `${spec}!`, version }];
         });
-        const expected = versions[Math.min(...ranks)] ?? null;
-        const specs = parents.map(({ spec }) => spec);
-        expect(computeNaturalResolution(specs, admitted, published)).toBe(
-          expected,
-        );
         expect(
-          computeNaturalResolution(
-            [...specs].reverse().concat(specs),
+          computeNaturalResolutions(
+            parents.map(({ spec }) => ({ spec, installed: `${spec}!` })),
             admitted,
             published,
           ),
-        ).toBe(expected);
+        ).toEqual(expected);
       }
     }
   });
@@ -151,5 +154,17 @@ describe("pickVersion", () => {
         }
       }
     }
+  });
+
+  it("takes the latest tag as is, deprecated or not", () => {
+    const versions = ["1.0.0", "2.0.0", "3.0.0"];
+    for (const latest of versions) {
+      for (const deprecated of [[], [latest], versions]) {
+        expect(
+          pickVersion("latest", pool(versions, { latest, deprecated })),
+        ).toBe(latest);
+      }
+    }
+    expect(pickVersion("latest", pool(versions))).toBeNull();
   });
 });

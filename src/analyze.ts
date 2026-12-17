@@ -1,4 +1,13 @@
-import { Range, satisfies } from "semver";
+import {
+  compare,
+  gt,
+  Range,
+  satisfies,
+  subset,
+  validRange,
+  valid as validVersion,
+} from "semver";
+import { LATEST_TAG, type Resolution } from "./resolve.ts";
 
 export type Status = "prune" | "keep" | "skip" | "error";
 
@@ -21,19 +30,33 @@ const PROTOCOL_PREFIXES: readonly string[] = [
   "https:",
 ];
 
-export function isPureLowerBound(spec: string): boolean {
-  if (spec.length === 0) {
-    return false;
-  }
-  let range: Range;
-  try {
-    range = new Range(spec, { loose: false });
-  } catch {
-    return false;
-  }
-  return range.set.every((group) =>
-    group.every((c) => c.operator === ">=" || c.operator === ">"),
+/** Whether the tool can tell which versions a spec allows. */
+export function isResolvableSpec(spec: string): boolean {
+  return spec === LATEST_TAG || validRange(spec) !== null;
+}
+
+/**
+ * The part of a range that limits it from above, as a range of its own, or
+ * null when some alternative has no upper limit. "^2.1.0" gives "<3.0.0" and
+ * "2.1.0" gives "<=2.1.0". The "-0" that semver puts on an expanded limit is
+ * dropped, so that "<3.0.0" written by hand counts as the same limit.
+ */
+export function upperBoundOf(spec: string): string | null {
+  const alternatives = new Range(spec).set.map((comparators) =>
+    comparators.flatMap((c) => {
+      if (c.operator === "<") {
+        return [c.value.replace(/-0$/, "")];
+      }
+      if (c.operator === "<=") {
+        return [c.value];
+      }
+      // An empty value is the comparator that matches anything.
+      return c.operator === "" && c.value !== "" ? [`<=${c.value}`] : [];
+    }),
   );
+  return alternatives.some((limits) => limits.length === 0)
+    ? null
+    : alternatives.map((limits) => limits.join(" ")).join(" || ");
 }
 
 export function isNestedKey(key: string): boolean {
@@ -86,7 +109,7 @@ export function hasProtocolPrefix(spec: string): boolean {
 }
 
 export type SkipReason =
-  "nested-key" | "unsupported-selector" | "protocol-spec" | "non-lower-bound";
+  "nested-key" | "unsupported-selector" | "protocol-spec" | "unsupported-spec";
 
 export type Categorization =
   | {
@@ -113,17 +136,81 @@ export function categorize(key: string, spec: string): Categorization {
   if (hasProtocolPrefix(spec)) {
     return { kind: "skip", reason: "protocol-spec" };
   }
-  if (!isPureLowerBound(spec)) {
-    return { kind: "skip", reason: "non-lower-bound" };
+  if (spec === "" || !isResolvableSpec(spec)) {
+    return { kind: "skip", reason: "unsupported-spec" };
   }
   return { kind: "target", name, selector, spec };
 }
 
-export function classify(spec: string, resolved: string | null): Result {
-  if (resolved === null) {
+function isWithin(spec: string, outer: string): boolean {
+  const range = new Range(spec === LATEST_TAG ? "*" : spec).range;
+  return subset(range, outer, { includePrerelease: true });
+}
+
+interface Demand {
+  readonly isMetBy: (version: string) => boolean;
+  /** Whether a consumer's spec can't stop meeting it as versions come out. */
+  readonly isKeptBy: (spec: string) => boolean;
+}
+
+function demandOf(spec: string, latest: string | null): Demand {
+  if (spec === LATEST_TAG) {
+    return {
+      isMetBy: (version) => version === latest,
+      isKeptBy: (consumer) =>
+        consumer === LATEST_TAG || isWithin(`>=${latest}`, consumer),
+    };
+  }
+  const upperBound = upperBoundOf(spec);
+  return {
+    isMetBy: (version) => satisfies(version, spec, { includePrerelease: true }),
+    isKeptBy: (consumer) =>
+      upperBound === null || isWithin(consumer, upperBound),
+  };
+}
+
+/**
+ * Judge an override by where each consumer lands without it. It is prunable
+ * when every one of those versions meets the override's own spec and no
+ * consumer's spec reaches past the override's upper bound: a bound nothing
+ * else enforces is still doing its job, even if no published version crosses
+ * it yet.
+ */
+export function classify(
+  spec: string,
+  resolutions: readonly Resolution[],
+  latest: string | null,
+): Result {
+  const ascending = resolutions.toSorted((a, b) =>
+    compare(a.version, b.version),
+  );
+  const lowest = ascending[0];
+  if (lowest === undefined) {
     return { status: "prune", value: "(unused)" };
   }
-  return satisfies(resolved, spec, { includePrerelease: true })
-    ? { status: "prune", value: resolved }
-    : { status: "keep", value: resolved };
+  const demand = demandOf(spec, latest);
+  const unmet = ascending.find((r) => !demand.isMetBy(r.version));
+  if (unmet !== undefined) {
+    return { status: "keep", value: unmet.version };
+  }
+  const loose = ascending.find((r) => !demand.isKeptBy(r.spec));
+  if (loose !== undefined) {
+    return {
+      status: "keep",
+      value: `${loose.version} (${loose.spec} may resolve outside the override later)`,
+    };
+  }
+  const lowered = ascending.find(
+    (r) =>
+      r.installed !== null &&
+      validVersion(r.installed) !== null &&
+      gt(r.installed, r.version),
+  );
+  return {
+    status: "prune",
+    value:
+      lowered === undefined
+        ? lowest.version
+        : `${lowered.installed} -> ${lowered.version} (downgrade)`,
+  };
 }

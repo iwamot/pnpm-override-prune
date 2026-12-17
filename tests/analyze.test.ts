@@ -4,52 +4,68 @@ import {
   classify,
   hasProtocolPrefix,
   isNestedKey,
-  isPureLowerBound,
+  isResolvableSpec,
   parseKey,
+  upperBoundOf,
 } from "../src/analyze.ts";
+import type { Resolution } from "../src/resolve.ts";
 
-describe("isPureLowerBound", () => {
-  it("accepts conjunctions and alternatives made entirely from lower bounds", () => {
-    const bounds = ["1.2.3", "2.0.0-rc.1", "10.0.0"].flatMap((version) =>
-      [">", ">="].map((operator) => operator + version),
-    );
-    for (const first of bounds) {
-      expect(isPureLowerBound(first)).toBe(true);
-      for (const second of bounds) {
-        for (const join of [" ", " || "]) {
-          expect(isPureLowerBound(first + join + second)).toBe(true);
-        }
-      }
+describe("isResolvableSpec", () => {
+  it("accepts semver ranges, exact versions, and latest, and nothing else", () => {
+    for (const spec of [
+      ">=1.2.3",
+      "^1.2.3",
+      "~1.2.3",
+      "1.2.3",
+      "=1.2.3",
+      "v1.2.3",
+      "<2.0.0",
+      ">=1.2.3 <2.0.0",
+      "1.2.3 - 1.5.0",
+      "1.x || 3.x",
+      "*",
+      "latest",
+    ]) {
+      expect(isResolvableSpec(spec)).toBe(true);
+    }
+    for (const spec of [
+      "next",
+      "not-a-version",
+      "user/repo",
+      "-",
+      "$foo",
+      "catalog:",
+      "workspace:*",
+      "npm:foo@^1.0.0",
+      "git+https://example.com/foo.git",
+    ]) {
+      expect(isResolvableSpec(spec)).toBe(false);
     }
   });
+});
 
-  it("rejects restrictions other than lower bounds anywhere in a compound range", () => {
-    for (const version of ["1.2.3", "2.0.0-rc.1", "10.0.0"]) {
-      for (const operator of ["", "^", "~", "<", "<="]) {
-        const restriction = operator + version;
-        expect(isPureLowerBound(restriction)).toBe(false);
-        for (const lower of [">=1.2.3", ">2.0.0-rc.1"]) {
-          for (const join of [" ", " || "]) {
-            expect(isPureLowerBound(lower + join + restriction)).toBe(false);
-            expect(isPureLowerBound(restriction + join + lower)).toBe(false);
-          }
-        }
-      }
+describe("upperBoundOf", () => {
+  it("keeps what limits a range from above and reports null when an alternative has no limit", () => {
+    const bounds = [
+      ["^2.1.0", "<3.0.0"],
+      ["~2.1.0", "<2.2.0"],
+      ["^0.2.3", "<0.3.0"],
+      ["2.x", "<3.0.0"],
+      ["2.1.0", "<=2.1.0"],
+      ["<3.0.0", "<3.0.0"],
+      ["<=2.5.0", "<=2.5.0"],
+      ["<=2.5.0-0", "<=2.5.0-0"],
+      [">=2.1.0 <3.0.0", "<3.0.0"],
+      ["^2.1.0 <2.4.0", "<3.0.0 <2.4.0"],
+      ["^1.0.0 || 2.1.0", "<2.0.0 || <=2.1.0"],
+      [">=2.1.0", null],
+      [">2.1.0", null],
+      ["^1.0.0 || >=3.0.0", null],
+      ["*", null],
+    ] as const;
+    for (const [spec, bound] of bounds) {
+      expect(upperBoundOf(spec)).toBe(bound);
     }
-  });
-
-  it("rejects empty string", () => {
-    expect(isPureLowerBound("")).toBe(false);
-  });
-
-  it("rejects malformed spec", () => {
-    expect(isPureLowerBound("not-a-version")).toBe(false);
-  });
-
-  it("rejects bare wildcard", () => {
-    // "*" expands to >=0.0.0 with operator "" — we still want it filtered
-    // because it carries no meaningful lower bound.
-    expect(isPureLowerBound("*")).toBe(false);
   });
 });
 
@@ -123,7 +139,7 @@ describe("hasProtocolPrefix", () => {
 });
 
 describe("categorize", () => {
-  it("preserves package names, selectors, and lower bounds in every target combination", () => {
+  it("preserves package names, selectors, and specs in every target combination", () => {
     const selectors = [
       [null, null],
       ["<4.17.21", "<4.17.21"],
@@ -140,6 +156,9 @@ describe("categorize", () => {
           ">1.14.0",
           ">=4.17.23",
           ">=1.0.0 || >2.0.0",
+          "^1.0.0",
+          "1.0.0",
+          "latest",
         ]) {
           const result = categorize(key, spec);
           expect(result.kind).toBe("target");
@@ -176,11 +195,14 @@ describe("categorize", () => {
       ["catalog:default", "protocol-spec"],
       ["workspace:*", "protocol-spec"],
       ["npm:@scope/pkg@^1.0.0", "protocol-spec"],
-      ["1.0.0", "non-lower-bound"],
-      ["^1.0.0", "non-lower-bound"],
-      ["^4.17.21", "non-lower-bound"],
-      ["~2.0.0", "non-lower-bound"],
-      ["not-a-version", "non-lower-bound"],
+      ["1.0.0", null],
+      ["^1.0.0", null],
+      ["~2.0.0", null],
+      [">=1.0.0 <2.0.0", null],
+      ["latest", null],
+      ["", "unsupported-spec"],
+      ["next", "unsupported-spec"],
+      ["not-a-version", "unsupported-spec"],
     ] as const;
     for (const [key, keyReason] of keys) {
       for (const [spec, specReason] of specs) {
@@ -197,14 +219,20 @@ describe("categorize", () => {
 });
 
 describe("classify", () => {
-  it("prunes when nothing depends on the package (resolved is null)", () => {
-    expect(classify(">=1.0.0", null)).toEqual({
+  const at = (
+    spec: string,
+    version: string,
+    installed: string | null = null,
+  ): Resolution => ({ spec, version, installed });
+
+  it("prunes when nothing depends on the package", () => {
+    expect(classify("^1.0.0", [], "1.0.0")).toEqual({
       status: "prune",
       value: "(unused)",
     });
   });
 
-  it("prunes exactly the versions above the floor, including equality for >=", () => {
+  it("prunes exactly the versions above a floor, including equality for >=", () => {
     const orderedVersions = [
       "0.0.0",
       "1.0.0-alpha.2",
@@ -225,12 +253,80 @@ describe("classify", () => {
           const prunable = inclusive
             ? resolvedIndex >= floorIndex
             : resolvedIndex > floorIndex;
-          expect(classify(spec, resolved)).toEqual({
+          expect(classify(spec, [at("*", resolved)], null)).toEqual({
             status: prunable ? "prune" : "keep",
             value: resolved,
           });
         }
       }
     }
+  });
+
+  it("judges each consumer's version and the reach of its spec", () => {
+    const later = (spec: string) =>
+      `(${spec} may resolve outside the override later)`;
+    const cases = [
+      // Every consumer stays inside the override.
+      ["^2.1.0", [at("^2.0.0", "2.5.0")], "prune", "2.5.0"],
+      ["^2.3.0", [at("^2.1.0", "2.5.0")], "prune", "2.5.0"],
+      ["2.1.0", [at("2.1.0", "2.1.0")], "prune", "2.1.0"],
+      ["<3.0.0", [at(">=2.0.0 <3.0.0", "2.5.0")], "prune", "2.5.0"],
+      ["latest", [at("latest", "3.0.0")], "prune", "3.0.0"],
+      ["latest", [at(">=2.0.0", "3.0.0")], "prune", "3.0.0"],
+      // A version is outside already.
+      ["^2.1.0", [at("~2.0.0", "2.0.9")], "keep", "2.0.9"],
+      ["^2.1.0", [at(">=2.0.0", "3.0.0")], "keep", "3.0.0"],
+      [
+        "^2.1.0",
+        [at("^2.0.0", "2.5.0"), at("^3.0.0", "3.0.0")],
+        "keep",
+        "3.0.0",
+      ],
+      ["latest", [at("^2.0.0", "2.5.0")], "keep", "2.5.0"],
+      // Only a later version would be outside.
+      ["^2.1.0", [at(">=2.0.0", "2.5.0")], "keep", `2.5.0 ${later(">=2.0.0")}`],
+      ["2.1.0", [at("^2.0.0", "2.1.0")], "keep", `2.1.0 ${later("^2.0.0")}`],
+      ["^3.0.0", [at("latest", "3.0.0")], "keep", `3.0.0 ${later("latest")}`],
+      ["latest", [at("^3.0.0", "3.0.0")], "keep", `3.0.0 ${later("^3.0.0")}`],
+    ] as const;
+    for (const [spec, resolutions, status, value] of cases) {
+      for (const ordered of [resolutions, resolutions.toReversed()]) {
+        expect(classify(spec, ordered, "3.0.0")).toEqual({ status, value });
+      }
+    }
+  });
+
+  it("reports a downgrade only when a pruned entry lowers a consumer's installed version", () => {
+    const cases = [
+      [
+        "^2.1.0",
+        [at("~2.1.0", "2.1.9", "2.5.0")],
+        "2.5.0 -> 2.1.9 (downgrade)",
+      ],
+      [
+        ">=2.1.0",
+        [at("^2.1.0", "2.5.0", "3.0.0")],
+        "3.0.0 -> 2.5.0 (downgrade)",
+      ],
+      [
+        ">=2.1.0",
+        [at("~2.1.0", "2.1.9", "2.1.9"), at("^2.1.0", "2.5.0", "3.0.0")],
+        "3.0.0 -> 2.5.0 (downgrade)",
+      ],
+      ["^2.1.0", [at("^2.1.0", "2.5.0", "2.5.0")], "2.5.0"],
+      ["^2.1.0", [at("^2.1.0", "2.5.0", "2.4.0")], "2.5.0"],
+      ["^2.1.0", [at("^2.1.0", "2.5.0", null)], "2.5.0"],
+      ["^2.1.0", [at("^2.1.0", "2.5.0", "link:../foo")], "2.5.0"],
+    ] as const;
+    for (const [spec, resolutions, value] of cases) {
+      expect(classify(spec, resolutions, null)).toEqual({
+        status: "prune",
+        value,
+      });
+    }
+    expect(classify("^2.1.0", [at("~2.0.0", "2.0.9", "2.5.0")], null)).toEqual({
+      status: "keep",
+      value: "2.0.9",
+    });
   });
 });
