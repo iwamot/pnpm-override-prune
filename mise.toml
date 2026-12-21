@@ -12,7 +12,7 @@ locked = true
 biome = "2.6.11"
 bun = "1.5.0"
 node = "26.15.1"
-"aqua:aubepkg/aube" = "2.12.1"
+"aqua:aubepkg/aube" = "2.13.0"
 
 [task_config]
 includes = [
