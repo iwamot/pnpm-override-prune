@@ -9,7 +9,7 @@ minimum_release_age = "1d"
 locked = true
 
 [tools]
-biome = "2.6.11"
+biome = "2.6.12"
 bun = "1.5.0"
 node = "26.15.1"
 "aqua:aubepkg/aube" = "2.13.0"
