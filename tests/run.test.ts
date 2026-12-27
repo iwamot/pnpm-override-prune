@@ -36,13 +36,21 @@ describe("decideRun", () => {
     }
   });
 
-  it("returns sync error output with exit code 2 on bad args", () => {
-    const result = decideRun(["a", "b"], "1.2.3");
-    expect(result.kind).toBe("sync");
-    if (result.kind === "sync") {
-      expect(result.exitCode).toBe(2);
-      expect(result.stderr).toMatch(/^error: /);
-      expect(result.stdout).toBe("");
+  it("prints one error line and exits with 2 on bad arguments, independently of the version", () => {
+    for (const argv of [
+      ["a", "b"],
+      ["--unknown"],
+      ["a", "-x"],
+      ["--fix=yes"],
+    ]) {
+      for (const version of ["1.2.3", "9.0.0-rc.1"]) {
+        expect(decideRun(argv, version)).toEqual({
+          kind: "sync",
+          exitCode: 2,
+          stdout: "",
+          stderr: expect.stringMatching(/^error: .+\n$/),
+        });
+      }
     }
   });
 

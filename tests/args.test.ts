@@ -61,19 +61,54 @@ describe("parseArgs", () => {
     }
   });
 
-  it("returns error when given multiple positional arguments", () => {
-    const result = parseArgs(["a", "b"]);
-    expect(result.kind).toBe("error");
-    if (result.kind === "error") {
-      expect(result.message).toContain("at most one");
+  it("rejects a second path unless version or help is asked for, wherever the flags stand", () => {
+    for (const paths of [
+      ["a", "b"],
+      ["a", "a"],
+      ["", ""],
+      ["a", "b", "日本語"],
+    ]) {
+      for (const [flag, kind] of [
+        [null, "error"],
+        ["--fix", "error"],
+        ["-h", "help"],
+        ["--version", "version"],
+      ] as const) {
+        const args = flag === null ? paths : [...paths, flag];
+        for (const ordered of permutations(args)) {
+          const result = parseArgs(ordered);
+          expect(result.kind).toBe(kind);
+          if (result.kind === "error") {
+            expect(result.message).toBe(
+              `expected at most one positional argument, got ${paths.length}`,
+            );
+          }
+        }
+      }
     }
   });
 
-  it("returns error when given an unknown flag", () => {
-    const result = parseArgs(["--unknown"]);
-    expect(result.kind).toBe("error");
-    if (result.kind === "error") {
-      expect(result.message.length).toBeGreaterThan(0);
+  it("rejects an unknown or misused flag whatever else is given, and names it", () => {
+    for (const [bad, name] of [
+      ["--unknown", "--unknown"],
+      ["-x", "-x"],
+      ["--fix=yes", "--fix"],
+      ["--Help", "--Help"],
+    ] as const) {
+      for (const others of [
+        [],
+        ["a"],
+        ["--fix"],
+        ["-h", "a"],
+        ["-v", "--fix"],
+      ]) {
+        for (const ordered of permutations([bad, ...others])) {
+          expect(parseArgs(ordered)).toEqual({
+            kind: "error",
+            message: expect.stringContaining(name),
+          });
+        }
+      }
     }
   });
 });

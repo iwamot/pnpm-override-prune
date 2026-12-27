@@ -12,7 +12,6 @@ import {
 } from "../src/release-age.ts";
 
 const NOW = new Date("2026-09-22T12:00:00Z");
-const ONE_DAY_AGO = new Date("2026-09-21T12:00:00Z");
 
 function policy(
   minimumReleaseAge: number,
@@ -55,29 +54,59 @@ function meta(args: {
 }
 
 describe("createReleasePolicy", () => {
-  it("defaults to pnpm's one-day minimum", () => {
-    expect(DEFAULT_RELEASE_AGE_SETTINGS.minimumReleaseAge).toBe(1440);
-    expect(
-      createReleasePolicy(DEFAULT_RELEASE_AGE_SETTINGS, NOW).cutoff,
-    ).toEqual(ONE_DAY_AGO);
+  it("puts the cutoff the given number of minutes before now, a day by default, and none at zero", () => {
+    for (const [minimumReleaseAge, cutoff] of [
+      [DEFAULT_RELEASE_AGE_SETTINGS.minimumReleaseAge, "2026-09-21T12:00:00Z"],
+      [1, "2026-09-22T11:59:00Z"],
+      [0.5, "2026-09-22T11:59:30Z"],
+      [60, "2026-09-22T11:00:00Z"],
+      [10080, "2026-09-15T12:00:00Z"],
+      [0, null],
+    ] as const) {
+      expect(policy(minimumReleaseAge).cutoff).toEqual(
+        cutoff === null ? null : new Date(cutoff),
+      );
+    }
   });
 
-  it("disables the check when the minimum is zero", () => {
-    expect(policy(0).cutoff).toBeNull();
-  });
-
-  it("rejects a version union that is not exact versions", () => {
-    expect(() => policy(1440, ["webpack@^5"])).toThrow(
-      new InvalidReleaseAgeExcludeError(
-        'use exact versions only: "webpack@^5"',
-      ),
-    );
-  });
-
-  it("rejects a name pattern combined with a version union", () => {
-    expect(() => policy(1440, ["@myorg/*@1.0.0"])).toThrow(
-      InvalidReleaseAgeExcludeError,
-    );
+  it("rejects a union with anything but exact versions, and one on a name pattern", () => {
+    const unions = [
+      ["1.0.0", true],
+      [" 1.0.0 ", true],
+      ["1.0.0 || 2.0.0-rc.1", true],
+      ["^5", false],
+      ["1.0.0 || ^5", false],
+      ["^5 || 1.0.0", false],
+      ["1.x", false],
+      ["latest", false],
+      ["", false],
+      ["1.0.0 ||", false],
+    ] as const;
+    for (const name of ["webpack", "@myorg/pkg", "@myorg/*", "web*", "*"]) {
+      for (const [union, exact] of unions) {
+        const pattern = `${name}@${union}`;
+        for (const patterns of [[pattern], ["other", pattern]]) {
+          for (const minimumReleaseAge of [0, 1440]) {
+            const create = () => policy(minimumReleaseAge, patterns);
+            if (name.includes("*")) {
+              expect(create).toThrow(
+                new InvalidReleaseAgeExcludeError(
+                  `name patterns are not allowed with version unions: "${pattern}"`,
+                ),
+              );
+            } else if (exact) {
+              expect(create).not.toThrow();
+            } else {
+              expect(create).toThrow(
+                new InvalidReleaseAgeExcludeError(
+                  `use exact versions only: "${pattern}"`,
+                ),
+              );
+            }
+          }
+        }
+      }
+    }
   });
 });
 
@@ -227,11 +256,6 @@ describe("needsPublishTimes", () => {
 });
 
 describe("version pools", () => {
-  it("is the published pool when nothing is filtered", () => {
-    const m = meta({ versions: ["1.0.0"], latest: "1.0.0" });
-    expect(admittedPool(m, policy(1440), "pkg")).toEqual(publishedPool(m));
-  });
-
   it("preserves published metadata and repoints admitted latest within its release stage and ceiling", () => {
     // This order and release-stage membership define the model without semver calls.
     const versions = [

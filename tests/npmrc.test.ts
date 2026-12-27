@@ -80,12 +80,23 @@ describe("parseNpmrc", () => {
     }
   });
 
-  it("fails when a referenced variable is not set", () => {
-    expect(() => parseNpmrc(`token=\${MISSING}`, {})).toThrow(
-      new NpmrcConfigError(
-        `failed to replace env in config: token=\${MISSING}`,
-      ),
-    );
+  it("fails on any unescaped reference to an unset variable and quotes its line", () => {
+    for (const env of [{}, { OTHER: "x" }, { MISSING: undefined }]) {
+      for (const slashes of ["", "\\\\"]) {
+        for (const [before, after] of [
+          ["", ""],
+          ["a", "b"],
+          [`\\\${MISSING}`, ""],
+        ]) {
+          const line = `token=${before}${slashes}\${MISSING}${after}`;
+          for (const text of [line, `ok=1\n  ${line}  \nlast=2`]) {
+            expect(() => parseNpmrc(text, env)).toThrow(
+              new NpmrcConfigError(`failed to replace env in config: ${line}`),
+            );
+          }
+        }
+      }
+    }
   });
 });
 
@@ -188,45 +199,65 @@ describe("buildRegistryConfig", () => {
     }
   });
 
-  it("rejects a default registry that is not a URL", () => {
-    expect(() =>
-      buildRegistryConfig({
-        env: { npm_config_registry: "not a url" },
-        projectNpmrc: null,
-        userNpmrc: null,
-      }),
-    ).toThrow(new NpmrcConfigError("invalid registry url: not a url"));
+  it("rejects a default or scope registry that is not a URL, from whichever layer it comes", () => {
+    const rejected = ["not a url", "npm.example.com/", "//host/", ""];
+    const accepted = ["https://npm.example.com/", "http://localhost:4873"];
+    for (const url of [...rejected, ...accepted]) {
+      for (const input of [
+        {
+          env: { npm_config_registry: url },
+          projectNpmrc: null,
+          userNpmrc: null,
+        },
+        ...["registry", "@myorg:registry"].flatMap((key) => [
+          { env: {}, projectNpmrc: `${key}=${url}`, userNpmrc: null },
+          { env: {}, projectNpmrc: null, userNpmrc: `${key}=${url}` },
+        ]),
+      ]) {
+        const build = () => buildRegistryConfig(input);
+        if (rejected.includes(url)) {
+          expect(build).toThrow(
+            new NpmrcConfigError(`invalid registry url: ${url}`),
+          );
+        } else {
+          expect(build).not.toThrow();
+        }
+      }
+    }
   });
 
-  it("rejects a scope registry that is not a URL", () => {
-    expect(() =>
-      buildRegistryConfig({
-        env: {},
-        projectNpmrc: "@myorg:registry=npm.example.com/",
-        userNpmrc: null,
-      }),
-    ).toThrow(new NpmrcConfigError("invalid registry url: npm.example.com/"));
+  it("checks no setting other than the registries for a URL", () => {
+    for (const key of [
+      "@myorg:always-auth",
+      "@myorg:registry-extra",
+      "myorg:registry",
+      "//host/:_authToken",
+    ]) {
+      for (const value of ["true", "not a url", ""]) {
+        const config = buildRegistryConfig({
+          env: {},
+          projectNpmrc: `${key}=${value}\n@myorg:registry=https://npm.example.com/`,
+          userNpmrc: null,
+        });
+        expect(config.entries.get(key)).toBe(value);
+      }
+    }
   });
 
-  it("leaves other settings of a scope alone", () => {
-    expect(() =>
-      buildRegistryConfig({
-        env: {},
-        projectNpmrc:
-          "@myorg:always-auth=true\n@myorg:registry=https://npm.example.com/",
-        userNpmrc: null,
-      }),
-    ).not.toThrow();
-  });
-
-  it("propagates an unset variable as a configuration error", () => {
-    expect(() =>
-      buildRegistryConfig({
-        env: {},
-        projectNpmrc: null,
-        userNpmrc: `//host/:_authToken=\${MISSING}`,
-      }),
-    ).toThrow(NpmrcConfigError);
+  it("fails on an unset variable in either file, even for a key the other file sets", () => {
+    const broken = `//host/:_authToken=\${MISSING}`;
+    for (const other of [null, "", "//host/:_authToken=token"]) {
+      for (const [projectNpmrc, userNpmrc] of [
+        [broken, other],
+        [other, broken],
+      ] as const) {
+        expect(() =>
+          buildRegistryConfig({ env: {}, projectNpmrc, userNpmrc }),
+        ).toThrow(
+          new NpmrcConfigError(`failed to replace env in config: ${broken}`),
+        );
+      }
+    }
   });
 });
 
