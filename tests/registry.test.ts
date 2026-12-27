@@ -32,35 +32,6 @@ describe("requestHeaders", () => {
 });
 
 describe("parsePackageMetadata", () => {
-  it("reads an abbreviated packument, which has no readme or time fields", () => {
-    // Shape served for Accept: application/vnd.npm.install-v1+json.
-    const raw = {
-      name: "react-dom",
-      "dist-tags": { latest: "19.1.0" },
-      modified: "2025-03-28T20:39:22.000Z",
-      versions: {
-        "19.1.0": {
-          name: "react-dom",
-          version: "19.1.0",
-          dependencies: { scheduler: "^0.26.0" },
-          peerDependencies: { react: "^19.1.0" },
-          dist: {
-            tarball:
-              "https://registry.npmjs.org/react-dom/-/react-dom-19.1.0.tgz",
-          },
-        },
-      },
-    };
-    const meta = parsePackageMetadata(raw, "react-dom");
-    const v = meta.versions.get("19.1.0");
-    expect(v?.dependencies.get("scheduler")).toBe("^0.26.0");
-    expect(v?.dependencies.get("react")).toBe("^19.1.0");
-    expect(v?.deprecated).toBe(false);
-    expect(meta.latest).toBe("19.1.0");
-    expect(meta.modified).toEqual(new Date("2025-03-28T20:39:22.000Z"));
-    expect(meta.publishedAt).toBeNull();
-  });
-
   it("associates valid publish times only with present versions independently of modification time", () => {
     const versions = ["1.0.0", "1.1.0", "1.2.0"];
     const timestamps = [
@@ -125,19 +96,55 @@ describe("parsePackageMetadata", () => {
     }
   });
 
-  it("flags deprecated versions and ignores a latest tag that names no version", () => {
-    const raw = {
-      "dist-tags": { latest: "9.9.9" },
-      versions: {
-        "1.0.0": { deprecated: "use 2.x" },
-        "2.0.0": {},
-      },
-    };
-    const meta = parsePackageMetadata(raw, "pkg");
-    expect(meta.versions.get("1.0.0")?.deprecated).toBe(true);
-    expect(meta.versions.get("2.0.0")?.deprecated).toBe(false);
-    expect(meta.latest).toBeNull();
-    expect(parsePackageMetadata({ versions: {} }, "pkg").latest).toBeNull();
+  it("flags every version that carries a deprecation and reads latest only when it names a version", () => {
+    const versions = ["1.0.0", "2.0.0", "3.0.0-rc.1"];
+    const markers = [
+      [undefined, false],
+      [null, false],
+      ["use 2.x", true],
+      ["", true],
+      [true, true],
+    ] as const;
+    const tags = [
+      ...[undefined, null, [], "oops", {}, { latest: 1 }].map(
+        (value) => [value, null] as const,
+      ),
+      ...["9.9.9", "toString", "", "latest"].map(
+        (latest) => [{ latest }, null] as const,
+      ),
+      ...versions.map((latest) => [{ latest, next: "1.0.0" }, latest] as const),
+    ];
+    for (const first of markers) {
+      for (const second of markers) {
+        for (const third of markers) {
+          const marks = [first, second, third];
+          for (const [distTags, latest] of tags) {
+            const meta = parsePackageMetadata(
+              {
+                "dist-tags": distTags,
+                versions: Object.fromEntries(
+                  versions.map((version, index) => [
+                    version,
+                    // The fields besides `deprecated` are not read.
+                    {
+                      name: "pkg",
+                      version,
+                      deprecated: marks[index]?.[0],
+                      dist: { tarball: `https://example.com/${version}.tgz` },
+                    },
+                  ]),
+                ),
+              },
+              "pkg",
+            );
+            expect(
+              [...meta.versions.values()].map((v) => v.deprecated),
+            ).toEqual(marks.map(([, deprecated]) => deprecated));
+            expect(meta.latest).toBe(latest);
+          }
+        }
+      }
+    }
   });
 
   it("merges every dependency inventory with normal, peer, then optional priority per version", () => {
@@ -237,20 +244,19 @@ describe("parsePackageMetadata", () => {
     }
   });
 
-  it("throws when root is not an object", () => {
-    expect(() => parsePackageMetadata("not-an-object", "x")).toThrow(
-      MalformedRegistryResponseError,
-    );
-  });
-
-  it("throws when versions field is missing", () => {
+  it("rejects a response whose root or versions field is not a mapping", () => {
+    for (const invalid of [undefined, null, [], ["entry"], 42, "oops", true]) {
+      for (const raw of [
+        invalid,
+        { name: "x", versions: invalid },
+        { "dist-tags": { latest: "1.0.0" }, versions: invalid },
+      ]) {
+        expect(() => parsePackageMetadata(raw, "x")).toThrow(
+          MalformedRegistryResponseError,
+        );
+      }
+    }
     expect(() => parsePackageMetadata({ name: "x" }, "x")).toThrow(
-      MalformedRegistryResponseError,
-    );
-  });
-
-  it("throws when versions field is not a mapping", () => {
-    expect(() => parsePackageMetadata({ versions: "oops" }, "x")).toThrow(
       MalformedRegistryResponseError,
     );
   });

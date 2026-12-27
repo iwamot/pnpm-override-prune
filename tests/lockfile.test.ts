@@ -81,6 +81,28 @@ snapshots:
       '@xmldom/xmldom': 0.9.10
 `;
 
+const ENV_DOCUMENT = `---
+lockfileVersion: '9.0'
+
+importers:
+
+  .:
+    configDependencies: {}
+    packageManagerDependencies:
+      pnpm:
+        specifier: 12.0.0
+        version: 12.0.0
+
+packages:
+
+  pnpm@12.0.0:
+    resolution: {integrity: sha512-bar}
+
+snapshots:
+
+  pnpm@12.0.0: {}
+`;
+
 describe("parseLockfile", () => {
   it("recovers importer paths and every dependency edge despite malformed snapshot data", () => {
     const edges = [
@@ -190,42 +212,80 @@ describe("parseLockfile", () => {
     }
   });
 
-  it("records what each importer installs, by dependency name", () => {
-    const lf = parseLockfile(
-      stringify({
-        lockfileVersion: "9.0",
-        importers: {
-          ".": {
-            dependencies: {
-              foo: { specifier: "^1.0.0", version: "1.2.0(peer@2.0.0)" },
-              "no-version": { specifier: "^1.0.0" },
-              malformed: "1.0.0",
-            },
-            devDependencies: { bar: { specifier: "*", version: "3.0.0" } },
-            optionalDependencies: "not-a-map",
-          },
-          "packages/a": {
-            optionalDependencies: {
-              foo: { specifier: "^2.0.0", version: "2.0.0" },
-            },
-          },
-          "packages/b": null,
-        },
-      }),
+  it("records what each importer installs by dependency name, whichever field declares it", () => {
+    const fields = [
+      "dependencies",
+      "devDependencies",
+      "optionalDependencies",
+    ] as const;
+    const names = ["foo", "@scope/bar", "baz"];
+    // Every field an importer can declare each name in; null leaves it out.
+    const places = [null, ...fields];
+    const placements = places.flatMap((a) =>
+      places.flatMap((b) => places.map((c) => [a, b, c])),
     );
-    expect(lf.importerVersions).toEqual(
-      new Map([
-        [
-          ".",
-          new Map([
-            ["foo", "1.2.0"],
-            ["bar", "3.0.0"],
-          ]),
-        ],
-        ["packages/a", new Map([["foo", "2.0.0"]])],
-        ["packages/b", new Map()],
-      ]),
-    );
+    for (const placement of placements) {
+      for (const decoration of ["", "(peer@2.0.0)(@scope/peer@3.0.0)"]) {
+        for (const invalid of ["not-a-map", null, [], undefined]) {
+          const importer = (major: number, placed: typeof placement) =>
+            Object.fromEntries(
+              fields.map((field) => {
+                const deps = names.flatMap((name, index) =>
+                  placed[index] === field
+                    ? [
+                        [
+                          name,
+                          {
+                            specifier: "*",
+                            version: `${major}.${index}.0${decoration}`,
+                          },
+                        ] as const,
+                      ]
+                    : [],
+                );
+                return [
+                  field,
+                  deps.length === 0
+                    ? invalid
+                    : {
+                        "no-version": { specifier: "^1.0.0" },
+                        malformed: "1.0.0",
+                        ...Object.fromEntries(deps),
+                      },
+                ] as const;
+              }),
+            );
+          const installed = (major: number, placed: typeof placement) =>
+            new Map(
+              names.flatMap((name, index) =>
+                placed[index] === null
+                  ? []
+                  : [[name, `${major}.${index}.0`] as const],
+              ),
+            );
+          // The second importer places the names the other way round.
+          const reversed = placement.toReversed();
+          const lf = parseLockfile(
+            stringify({
+              lockfileVersion: "9.0",
+              importers: {
+                ".": importer(1, placement),
+                "packages/a": importer(2, reversed),
+                "packages/b": null,
+              },
+            }),
+          );
+          expect(lf.importerPaths).toEqual([".", "packages/a", "packages/b"]);
+          expect(lf.importerVersions).toEqual(
+            new Map([
+              [".", installed(1, placement)],
+              ["packages/a", installed(2, reversed)],
+              ["packages/b", new Map()],
+            ]),
+          );
+        }
+      }
+    }
   });
 
   it("rejects unsupported version values and reports the original string or a missing-version marker", () => {
@@ -258,45 +318,43 @@ describe("parseLockfile", () => {
     }
   });
 
-  it("throws MalformedLockfileError on invalid YAML", () => {
-    expect(() => parseLockfile(": : :\n  bad:\n indent")).toThrow(
-      MalformedLockfileError,
-    );
+  it("rejects unparseable YAML and roots that are not a mapping, with or without an env document", () => {
+    for (const content of [
+      ": : :\n  bad:\n indent",
+      "overrides: [\n",
+      '"unclosed',
+      "",
+      "- a\n- b\n",
+      "text",
+      "42",
+      "null",
+    ]) {
+      for (const prefix of ["", `${ENV_DOCUMENT}---\n`]) {
+        expect(() => parseLockfile(prefix + content)).toThrow(
+          MalformedLockfileError,
+        );
+      }
+    }
   });
 
-  it("throws MalformedLockfileError when root is not a mapping", () => {
-    expect(() => parseLockfile("- a\n- b\n")).toThrow(MalformedLockfileError);
-  });
-
-  it("returns empty transitive parents when snapshots are absent", () => {
-    const lf = parseLockfile("lockfileVersion: '9.0'\n");
-    expect(lf.transitiveParents.size).toBe(0);
-    expect(lf.importerPaths).toEqual([]);
-    expect(lf.importerVersions.size).toBe(0);
+  it("reads absent or malformed sections as empty", () => {
+    const sections = [undefined, null, [], ["entry"], 42, "oops", {}];
+    for (const importers of sections) {
+      for (const snapshots of sections) {
+        expect(
+          parseLockfile(
+            stringify({ lockfileVersion: "9.0", importers, snapshots }),
+          ),
+        ).toEqual({
+          version: "9.0",
+          importerPaths: [],
+          importerVersions: new Map(),
+          transitiveParents: new Map(),
+        });
+      }
+    }
   });
 });
-
-const ENV_DOCUMENT = `---
-lockfileVersion: '9.0'
-
-importers:
-
-  .:
-    configDependencies: {}
-    packageManagerDependencies:
-      pnpm:
-        specifier: 12.0.0
-        version: 12.0.0
-
-packages:
-
-  pnpm@12.0.0:
-    resolution: {integrity: sha512-bar}
-
-snapshots:
-
-  pnpm@12.0.0: {}
-`;
 
 describe("extractMainDocument", () => {
   it("recovers the dependency document across env prefixes and line endings", () => {
@@ -305,6 +363,13 @@ describe("extractMainDocument", () => {
       ENV_DOCUMENT,
       `${ENV_DOCUMENT}note: |\n  ---\n  literal marker\n`,
     ];
+    // Only the main document has these packages; the env one has pnpm.
+    const reference = parseLockfile(VALID_LOCKFILE);
+    expect([...reference.transitiveParents.keys()].sort()).toEqual([
+      "@xmldom/xmldom",
+      "commander",
+      "optionaldep",
+    ]);
     for (const comment of ["", "# dependency lockfile\n"]) {
       for (const trailingNewline of ["", "\n"]) {
         const main = comment + VALID_LOCKFILE.trimEnd() + trailingNewline;
@@ -316,21 +381,12 @@ describe("extractMainDocument", () => {
                 "",
               );
             }
-            expect(extractMainDocument(combined.replace(/\n/g, newline))).toBe(
-              main,
-            );
+            const encoded = combined.replace(/\n/g, newline);
+            expect(extractMainDocument(encoded)).toBe(main);
+            expect(parseLockfile(encoded)).toEqual(reference);
           }
         }
       }
     }
-  });
-});
-
-describe("parseLockfile with an env lockfile document", () => {
-  it("reads the dependency lockfile, not the env document", () => {
-    const lf = parseLockfile(`${ENV_DOCUMENT}---\n${VALID_LOCKFILE}`);
-    expect(lf.importerPaths).toEqual(["."]);
-    expect(lf.transitiveParents.has("pnpm")).toBe(false);
-    expect(lf.transitiveParents.has("@xmldom/xmldom")).toBe(true);
   });
 });

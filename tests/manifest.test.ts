@@ -3,6 +3,7 @@ import { stringify } from "yaml";
 import {
   buildWorkspaceDirectDeps,
   MalformedManifestError,
+  type OverrideSource,
   parsePackageJsonOverrides,
   parseWorkspaceOverrides,
   parseWorkspaceReleaseAge,
@@ -84,29 +85,43 @@ describe("parsePackageJsonOverrides", () => {
     }
   });
 
-  it("flattens npm-style nested object overrides into parent>child keys", () => {
-    const content = JSON.stringify({
-      overrides: {
-        foo: {
-          bar: ">=1.0.0",
-          baz: { qux: ">=2.0.0" },
-        },
-      },
-    });
-    expect(parsePackageJsonOverrides(content)).toEqual([
-      { key: "foo>bar", spec: ">=1.0.0", source: "package.json:overrides" },
-      {
-        key: "foo>baz>qux",
-        spec: ">=2.0.0",
-        source: "package.json:overrides",
-      },
-    ]);
-  });
-
-  it("throws MalformedManifestError on invalid JSON", () => {
-    expect(() => parsePackageJsonOverrides("{invalid")).toThrow(
-      MalformedManifestError,
-    );
+  it("flattens nested objects of any shape into parent>child keys in document order", () => {
+    type Tree = { [key: string]: Tree | string };
+    type Flattened = readonly [Tree | string, readonly string[]];
+    // Each value with the key suffixes it flattens to.
+    const leaves: readonly Flattened[] = [
+      [">=1.0.0", [""]],
+      [{}, []],
+    ];
+    const pairUp = (values: readonly Flattened[]) =>
+      values.flatMap(([left, leftKeys]) =>
+        values.map(([right, rightKeys]): readonly [Tree, readonly string[]] => [
+          { foo: left, "@scope/pkg@^1": right },
+          [
+            ...leftKeys.map((suffix) => `foo${suffix}`),
+            ...rightKeys.map((suffix) => `@scope/pkg@^1${suffix}`),
+          ],
+        ]),
+      );
+    const deepen = (values: readonly Flattened[]): readonly Flattened[] => [
+      ...leaves,
+      ...pairUp(values).map(
+        ([tree, keys]): Flattened => [tree, keys.map((key) => `>${key}`)],
+      ),
+    ];
+    for (const [tree, keys] of pairUp(deepen(deepen(leaves)))) {
+      const expected = (source: OverrideSource) =>
+        keys.map((key) => ({ key, spec: ">=1.0.0", source }));
+      expect(
+        parsePackageJsonOverrides(JSON.stringify({ overrides: tree })),
+      ).toEqual(expected("package.json:overrides"));
+      expect(
+        parseWorkspaceOverrides(
+          JSON.stringify({ overrides: tree }),
+          "pnpm-workspace.yaml",
+        ),
+      ).toEqual(expected("pnpm-workspace.yaml"));
+    }
   });
 });
 
@@ -170,12 +185,6 @@ describe("parseWorkspaceOverrides", () => {
         }
       }
     }
-  });
-
-  it("throws MalformedManifestError on invalid YAML", () => {
-    expect(() =>
-      parseWorkspaceOverrides(": : :\n  bad:\n indent", "pnpm-workspace.yaml"),
-    ).toThrow(MalformedManifestError);
   });
 });
 
@@ -263,15 +272,32 @@ describe("buildWorkspaceDirectDeps", () => {
     }
   });
 
-  it("ignores importers whose root is not an object", () => {
-    const result = buildWorkspaceDirectDeps(new Map([[".", "[]"]]));
-    expect(result.size).toBe(0);
-  });
-
-  it("throws MalformedManifestError on invalid JSON", () => {
-    expect(() =>
-      buildWorkspaceDirectDeps(new Map([[".", "{not json"]])),
-    ).toThrow(MalformedManifestError);
+  it("ignores importers whose root is not an object without losing the others", () => {
+    const usable = JSON.stringify({ dependencies: { foo: "^1.0.0" } });
+    for (const root of ["[]", '["entry"]', "null", "42", '"oops"', "true"]) {
+      for (const contents of [
+        [root, usable],
+        [usable, root],
+      ]) {
+        const result = buildWorkspaceDirectDeps(
+          new Map(contents.map((content, i) => [`packages/${i}`, content])),
+        );
+        expect(result).toEqual(
+          new Map([
+            [
+              "foo",
+              [
+                {
+                  importerKey: `packages/${contents.indexOf(usable)}`,
+                  depType: "dependencies",
+                  spec: "^1.0.0",
+                },
+              ],
+            ],
+          ]),
+        );
+      }
+    }
   });
 });
 
@@ -319,10 +345,52 @@ describe("parseWorkspaceReleaseAge", () => {
       }
     }
   });
+});
 
-  it("rejects unparseable yaml", () => {
-    expect(() => parseWorkspaceReleaseAge("overrides: [\n")).toThrow(
-      MalformedManifestError,
-    );
+describe("unparseable manifests", () => {
+  it("reports text that is not JSON as a malformed package.json", () => {
+    for (const content of [
+      "{invalid",
+      "{not json",
+      "",
+      '{"a": 1,}',
+      "{} {}",
+      "undefined",
+    ]) {
+      expect(() => parsePackageJsonOverrides(content)).toThrow(
+        MalformedManifestError,
+      );
+      for (const contents of [
+        ["{}", content],
+        [content, "{}"],
+      ]) {
+        expect(() =>
+          buildWorkspaceDirectDeps(
+            new Map(contents.map((text, i) => [`packages/${i}`, text])),
+          ),
+        ).toThrow(MalformedManifestError);
+      }
+    }
+  });
+
+  it("reports text that is not YAML as a malformed workspace file", () => {
+    for (const content of [
+      ": : :\n  bad:\n indent",
+      "overrides: [\n",
+      '"unclosed',
+      "a: 1\na: 2\n",
+    ]) {
+      expect(() => parseWorkspaceReleaseAge(content)).toThrow(
+        MalformedManifestError,
+      );
+      for (const source of [
+        "pnpm-workspace.yaml",
+        "aube-workspace.yaml",
+      ] as const) {
+        expect(() => parseWorkspaceOverrides(content, source)).toThrow(
+          MalformedManifestError,
+        );
+      }
+    }
   });
 });

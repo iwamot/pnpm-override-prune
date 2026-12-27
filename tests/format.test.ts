@@ -6,7 +6,6 @@ import {
   formatLine,
   formatSectionHeader,
   formatSummary,
-  LABELS,
   SOURCE_ORDER,
 } from "../src/format.ts";
 import type { Override, OverrideSource } from "../src/manifest.ts";
@@ -16,32 +15,6 @@ const PKG: (key: string, spec: string) => Override = (key, spec) => ({
   key,
   spec,
   source: "package.json:pnpm.overrides",
-});
-
-describe("LABELS", () => {
-  it("covers all statuses with uniform-width labels", () => {
-    expect(Object.keys(LABELS).sort()).toEqual([
-      "error",
-      "keep",
-      "prune",
-      "skip",
-    ]);
-    const widths = new Set(Object.values(LABELS).map((l) => l.length));
-    expect(widths.size).toBe(1);
-  });
-});
-
-describe("SOURCE_ORDER", () => {
-  it("places package.json containers first, then workspace yamls", () => {
-    expect(SOURCE_ORDER).toEqual([
-      "package.json:overrides",
-      "package.json:pnpm.overrides",
-      "package.json:aube.overrides",
-      "package.json:resolutions",
-      "pnpm-workspace.yaml",
-      "aube-workspace.yaml",
-    ]);
-  });
 });
 
 describe("entry display and width", () => {
