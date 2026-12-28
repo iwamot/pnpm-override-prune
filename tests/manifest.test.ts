@@ -2,11 +2,14 @@ import { describe, expect, it } from "bun:test";
 import { stringify } from "yaml";
 import {
   buildWorkspaceDirectDeps,
+  collectOverridesFromMap,
   MalformedManifestError,
   type OverrideSource,
+  packageJsonMappingAt,
   parsePackageJsonOverrides,
   parseWorkspaceOverrides,
   parseWorkspaceReleaseAge,
+  parseWorkspaceYaml,
 } from "../src/manifest.ts";
 import { DEFAULT_RELEASE_AGE_SETTINGS } from "../src/release-age.ts";
 
@@ -391,6 +394,97 @@ describe("unparseable manifests", () => {
           MalformedManifestError,
         );
       }
+    }
+  });
+});
+
+describe("MalformedManifestError", () => {
+  it("tells what is malformed, and keeps what caused it", () => {
+    for (const message of ["", "unexpected end"]) {
+      for (const cause of [undefined, new Error("json")]) {
+        const error = new MalformedManifestError(message, { cause });
+        expect(error.message).toBe(`malformed manifest: ${message}`);
+        expect(error.name).toBe("MalformedManifestError");
+        expect(error.cause).toBe(cause);
+      }
+    }
+  });
+});
+
+describe("packageJsonMappingAt", () => {
+  it("gives the very mapping at the end of the path, or nothing", () => {
+    for (const path of [["a"], ["a", "b"], ["a", "b", "c"]]) {
+      const put = (value: unknown) =>
+        path.reduceRight<unknown>((inner, key) => ({ [key]: inner }), value);
+      const target = { x: "1" };
+      const root = { ...(put(target) as Record<string, unknown>), z: {} };
+
+      expect(packageJsonMappingAt(root, path)).toBe(target);
+      expect(packageJsonMappingAt(root, [...path, "x"])).toBeNull();
+      expect(packageJsonMappingAt(root, [...path, "x", "y"])).toBeNull();
+      expect(packageJsonMappingAt(root, ["missing", ...path])).toBeNull();
+      for (const value of [undefined, null, 1, "a", ["a"]]) {
+        const broken = put(value) as Record<string, unknown>;
+        expect(packageJsonMappingAt(broken, path)).toBeNull();
+      }
+      expect(packageJsonMappingAt(root, [])).toBe(root);
+    }
+  });
+});
+
+describe("collectOverridesFromMap", () => {
+  it("gives one entry for each text, keyed by the way to it", () => {
+    const leaves: readonly (readonly [string[], string])[] = [
+      [["a"], "1"],
+      [["b", "c"], "2"],
+      [["b", "@s/d@^1"], "3"],
+      [["e", "f", "g"], "4"],
+    ];
+    for (let picked = 0; picked < 2 ** leaves.length; picked++) {
+      const kept = leaves.filter((_, nth) => (picked >> nth) & 1);
+      const root: Record<string, unknown> = { none: null, list: ["1"], n: 1 };
+      for (const [path, spec] of kept) {
+        let node = root;
+        for (const key of path.slice(0, -1)) {
+          node[key] ??= {};
+          node = node[key] as Record<string, unknown>;
+        }
+        node[path.at(-1) ?? ""] = spec;
+      }
+      const source = "package.json:overrides";
+      expect(collectOverridesFromMap(root, source)).toEqual(
+        kept.map(([path, spec]) => ({ key: path.join(">"), spec, source })),
+      );
+      expect(collectOverridesFromMap(root, source, "top")).toEqual(
+        kept.map(([path, spec]) => ({
+          key: ["top", ...path].join(">"),
+          spec,
+          source,
+        })),
+      );
+    }
+  });
+});
+
+describe("parseWorkspaceYaml", () => {
+  it("reads back what was written, or tells why it cannot", () => {
+    for (const value of [null, 1, "a", ["a"], {}, { overrides: { a: "1" } }]) {
+      expect(parseWorkspaceYaml(stringify(value))).toEqual(value);
+      expect(parseWorkspaceYaml(`# note\n${JSON.stringify(value)}`)).toEqual(
+        value,
+      );
+    }
+    for (const text of ["a: [", "a: 1\na: 2", 'a: "']) {
+      let caught: unknown;
+      try {
+        parseWorkspaceYaml(text);
+      } catch (e) {
+        caught = e;
+      }
+      if (!(caught instanceof MalformedManifestError)) {
+        throw new Error(`read ${JSON.stringify(text)}`);
+      }
+      expect(caught.cause).toBeInstanceOf(Error);
     }
   });
 });

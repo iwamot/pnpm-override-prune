@@ -7,7 +7,7 @@ import {
 } from "./manifest.ts";
 import type { AuditEntry } from "./pipeline.ts";
 
-function detectJsonIndent(content: string): string | number {
+export function detectJsonIndent(content: string): string | number {
   const match = content.match(/^([\t ]+)/m);
   if (match !== null) {
     return match[1] ?? 2;

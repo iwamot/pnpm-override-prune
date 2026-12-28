@@ -1,10 +1,18 @@
 import { describe, expect, it } from "bun:test";
 import {
+  assertRegistryUrl,
+  authorizationFor,
   buildRegistryConfig,
   DEFAULT_REGISTRY,
+  envConfig,
+  expandEnv,
   NpmrcConfigError,
+  nerfDart,
   parseNpmrc,
   registryFor,
+  scopeOf,
+  stripTrailingSlash,
+  unquote,
   userNpmrcPath,
 } from "../src/npmrc.ts";
 
@@ -364,6 +372,157 @@ describe("registryFor", () => {
             }
           }
         }
+      }
+    }
+  });
+});
+
+describe("envConfig", () => {
+  it("finds a setting however its name is cased, and no other", () => {
+    for (const name of [
+      "npm_config_registry",
+      "NPM_CONFIG_REGISTRY",
+      "npm_config_REGISTRY",
+    ]) {
+      for (const value of ["", "https://r.example"]) {
+        const env = { registry: "x", npm_config_registry_: "y", [name]: value };
+        expect(envConfig(env, "registry")).toBe(value);
+        expect(envConfig(env, "userconfig")).toBeUndefined();
+      }
+    }
+    expect(envConfig({}, "registry")).toBeUndefined();
+  });
+});
+
+describe("expandEnv", () => {
+  it("replaces a reference unless an odd number of backslashes is before it", () => {
+    for (let slashes = 0; slashes < 5; slashes++) {
+      for (const value of ["", "secret", `\${B}`, "$&"]) {
+        for (const [before, after] of [
+          ["", ""],
+          ["x ", "/y"],
+          ["$", "}"],
+        ]) {
+          const escapes = "\\".repeat(slashes);
+          const text = `${before}${escapes}\${A}${after}`;
+          const read = expandEnv(text, { A: value }, text);
+          expect(read).toBe(
+            slashes % 2 === 0
+              ? `${before}${escapes}${value}${after}`
+              : `${before}${escapes.slice(1)}\${A}${after}`,
+          );
+        }
+      }
+    }
+  });
+
+  it("leaves text without a reference alone, and names the line of an unset one", () => {
+    for (const text of ["", "plain", "$A", `\${}`, "{A}", `\${A`]) {
+      expect(expandEnv(text, {}, "line")).toBe(text);
+    }
+    for (const line of [`k=\${A}`, `  k = \${A}  `]) {
+      expect(() => expandEnv(`\${A}`, { B: "b" }, line)).toThrow(
+        new NpmrcConfigError(`failed to replace env in config: ${line.trim()}`),
+      );
+    }
+  });
+});
+
+describe("unquote", () => {
+  it("takes off one pair of the same quotes around the whole", () => {
+    for (const inner of ["", "a", "a b", "'", '"', '"a"', "'a'"]) {
+      for (const quote of ['"', "'"]) {
+        expect(unquote(`${quote}${inner}${quote}`)).toBe(inner);
+        expect(unquote(`${quote}a${inner}b`)).toBe(`${quote}a${inner}b`);
+        expect(unquote(`a${inner}b${quote}`)).toBe(`a${inner}b${quote}`);
+      }
+    }
+    for (const text of ["", '"', "'", "a", `"a'`, `'a"`]) {
+      expect(unquote(text)).toBe(text);
+    }
+  });
+});
+
+const BASES = [
+  "https://r.example",
+  "http://localhost:4873",
+  "https://r.example/npm",
+  "https://r.example/a/b/",
+];
+
+describe("stripTrailingSlash", () => {
+  it("gives the same registry with and without the last slash", () => {
+    for (const url of BASES) {
+      const bare = stripTrailingSlash(url);
+      expect(bare.endsWith("/")).toBe(false);
+      expect(url.startsWith(bare)).toBe(true);
+      expect(stripTrailingSlash(`${bare}/`)).toBe(bare);
+    }
+  });
+});
+
+describe("assertRegistryUrl", () => {
+  it("lets a URL through and names what is none", () => {
+    for (const url of BASES) {
+      expect(() => assertRegistryUrl(url)).not.toThrow();
+    }
+    for (const value of ["", "r.example", "//r.example", "https://", "/npm"]) {
+      expect(() => assertRegistryUrl(value)).toThrow(
+        new NpmrcConfigError(`invalid registry url: ${value}`),
+      );
+    }
+  });
+});
+
+describe("scopeOf", () => {
+  it("is what stands before the slash of a scoped name", () => {
+    for (const rest of ["pkg", "a-b", "a.b"]) {
+      for (const scope of ["@s", "@my-org"]) {
+        expect(scopeOf(`${scope}/${rest}`)).toBe(scope);
+        expect(scopeOf(scope)).toBeNull();
+      }
+      expect(scopeOf(rest)).toBeNull();
+      expect(scopeOf(`s/${rest}`)).toBeNull();
+    }
+  });
+});
+
+describe("nerfDart", () => {
+  it("is the registry without its protocol, ending in a slash", () => {
+    for (const url of BASES.map(stripTrailingSlash)) {
+      expect(`${new URL(url).protocol}${nerfDart(url)}`).toBe(`${url}/`);
+    }
+    // A port that the protocol stands for is left out.
+    expect(nerfDart("https://r.example:443/npm")).toBe("//r.example/npm/");
+  });
+});
+
+describe("authorizationFor", () => {
+  it("takes the credentials of the longest path that has any", () => {
+    const paths = ["//r.example/", "//r.example/a/", "//r.example/a/b/"];
+    const kinds = ["_authToken", "_auth"];
+    const all = paths.flatMap((path) => kinds.map((k) => `${path}:${k}`));
+    for (let picked = 0; picked < 2 ** all.length; picked++) {
+      const keys = all.filter((_, nth) => (picked >> nth) & 1);
+      const entries = new Map([
+        ...keys.map((key) => [key, `of ${key}`] as const),
+        ["//other.example/:_authToken", "other"],
+        ["_authToken", "unscoped"],
+      ]);
+      for (const [depth, base] of [
+        "https://r.example",
+        "https://r.example/a",
+        "https://r.example/a/b",
+      ].entries()) {
+        const best = paths
+          .slice(0, depth + 1)
+          .toReversed()
+          .flatMap((path) => kinds.map((k) => `${path}:${k}`))
+          .find((key) => keys.includes(key));
+        const scheme = best?.endsWith("_authToken") ? "Bearer" : "Basic";
+        expect(authorizationFor(base, entries)).toBe(
+          best === undefined ? null : `${scheme} of ${best}`,
+        );
       }
     }
   });

@@ -75,7 +75,7 @@ export function packageJsonMappingAt(
   return isObject(node) ? node : null;
 }
 
-function collectOverridesFromMap(
+export function collectOverridesFromMap(
   obj: Record<string, unknown>,
   source: OverrideSource,
   parentKey = "",
@@ -159,7 +159,7 @@ export function buildWorkspaceDirectDeps(
   return map;
 }
 
-function parseWorkspaceYaml(content: string): unknown {
+export function parseWorkspaceYaml(content: string): unknown {
   try {
     return parseYaml(content);
   } catch (e) {

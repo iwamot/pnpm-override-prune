@@ -16,11 +16,15 @@ export interface RegistryClient {
 /** Picks the registry (and credentials) that serves a package name. */
 export type RegistryResolver = (name: string) => RegistryTarget;
 
-function encodePackageName(name: string): string {
+export function encodePackageName(name: string): string {
   return name.split("/").map(encodeURIComponent).join("/");
 }
 
-function failed(name: string, cause: unknown, attempts: number): FetchOutcome {
+export function failed(
+  name: string,
+  cause: unknown,
+  attempts: number,
+): FetchOutcome {
   const detail = cause instanceof Error ? cause.message : String(cause);
   return { kind: "failed", message: failureMessage(name, detail, attempts) };
 }

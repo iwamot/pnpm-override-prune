@@ -15,7 +15,7 @@ export type AttemptResult =
   /** fetch rejected: network error, timeout, or abort. */
   | { readonly kind: "thrown" };
 
-function isTransient(result: AttemptResult): boolean {
+export function isTransient(result: AttemptResult): boolean {
   if (result.kind === "thrown") {
     return true;
   }

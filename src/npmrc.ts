@@ -41,7 +41,7 @@ export interface RegistryConfigInput {
  * npm reads `npm_config_<key>` case-insensitively, so `NPM_CONFIG_REGISTRY`
  * and `npm_config_registry` are the same setting.
  */
-function envConfig(env: Env, key: string): string | undefined {
+export function envConfig(env: Env, key: string): string | undefined {
   const wanted = `npm_config_${key}`;
   for (const [name, value] of Object.entries(env)) {
     if (name.toLowerCase() === wanted) {
@@ -66,7 +66,7 @@ const ENV_EXPRESSION = /(\\*)\$\{([^${}]+)\}/g;
  * escapes the expression, and a variable that isn't set is a configuration
  * error rather than an empty string.
  */
-function expandEnv(value: string, env: Env, line: string): string {
+export function expandEnv(value: string, env: Env, line: string): string {
   return value.replace(
     ENV_EXPRESSION,
     (match, backslashes: string, name: string) => {
@@ -84,7 +84,7 @@ function expandEnv(value: string, env: Env, line: string): string {
   );
 }
 
-function unquote(value: string): string {
+export function unquote(value: string): string {
   if (
     value.length >= 2 &&
     (value.startsWith('"') || value.startsWith("'")) &&
@@ -122,11 +122,11 @@ export function parseNpmrc(text: string, env: Env): Map<string, string> {
   return entries;
 }
 
-function stripTrailingSlash(url: string): string {
+export function stripTrailingSlash(url: string): string {
   return url.endsWith("/") ? url.slice(0, -1) : url;
 }
 
-function assertRegistryUrl(value: string): void {
+export function assertRegistryUrl(value: string): void {
   if (!URL.canParse(value)) {
     throw new NpmrcConfigError(`invalid registry url: ${value}`);
   }
@@ -160,7 +160,7 @@ export function buildRegistryConfig(
   return { defaultRegistry: stripTrailingSlash(defaultRegistry), entries };
 }
 
-function scopeOf(name: string): string | null {
+export function scopeOf(name: string): string | null {
   if (!name.startsWith("@")) {
     return null;
   }
@@ -172,12 +172,12 @@ function scopeOf(name: string): string | null {
  * npm's "nerf dart" for a registry: `//host/path/`. Credentials in `.npmrc`
  * are keyed by it, and the most specific path prefix that has any wins.
  */
-function nerfDart(baseUrl: string): string {
+export function nerfDart(baseUrl: string): string {
   const url = new URL(`${baseUrl}/`);
   return `//${url.host}${url.pathname}`;
 }
 
-function authorizationFor(
+export function authorizationFor(
   baseUrl: string,
   entries: ReadonlyMap<string, string>,
 ): string | null {

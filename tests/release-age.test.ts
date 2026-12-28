@@ -5,10 +5,15 @@ import {
   createReleasePolicy,
   DEFAULT_RELEASE_AGE_SETTINGS,
   eligibleVersions,
+  exemptVersions,
   InvalidReleaseAgeExcludeError,
+  isPrerelease,
+  namePatternToRegExp,
   needsPublishTimes,
+  parseExcludeRule,
   publishedPool,
   type ReleasePolicy,
+  repointLatest,
 } from "../src/release-age.ts";
 
 const NOW = new Date("2026-09-22T12:00:00Z");
@@ -329,6 +334,149 @@ describe("version pools", () => {
           }
         }
       }
+    }
+  });
+});
+
+/** Whether a pattern matches, tried one character at a time. */
+function matches(pattern: string, name: string): boolean {
+  if (pattern === "") {
+    return name === "";
+  }
+  if (pattern.startsWith("*")) {
+    return (
+      matches(pattern.slice(1), name) ||
+      (name !== "" && matches(pattern, name.slice(1)))
+    );
+  }
+  return pattern[0] === name[0] && matches(pattern.slice(1), name.slice(1));
+}
+
+const NAMES = ["a", "ab", "a.b", "axb", "@s/a", "@s/ab", "b", "a+", "aa", ""];
+const PATTERNS = ["*", "a", "a*", "*b", "a.b", "@s/*", "a+", "*a*", "@*/a", ""];
+
+describe("InvalidReleaseAgeExcludeError", () => {
+  it("names the setting and tells what is wrong with it", () => {
+    for (const message of ["", 'use exact versions only: "a@^1"']) {
+      const error = new InvalidReleaseAgeExcludeError(message);
+      expect(error.message).toBe(
+        `invalid value in minimumReleaseAgeExclude: ${message}`,
+      );
+      expect(error.name).toBe("InvalidReleaseAgeExcludeError");
+    }
+  });
+});
+
+describe("namePatternToRegExp", () => {
+  it("lets a star stand for anything and every other character for itself", () => {
+    for (const pattern of PATTERNS) {
+      const regExp = namePatternToRegExp(pattern);
+      for (const name of NAMES) {
+        expect([pattern, name, regExp.test(name)]).toEqual([
+          pattern,
+          name,
+          matches(pattern, name),
+        ]);
+      }
+    }
+  });
+});
+
+describe("parseExcludeRule", () => {
+  it("splits a name from its exact versions, and takes one alone as a pattern", () => {
+    const unions: readonly (readonly [string, readonly string[]])[] = [
+      ["1.2.3", ["1.2.3"]],
+      ["1.2.3||2.0.0-rc.1", ["1.2.3", "2.0.0-rc.1"]],
+      [" 1.2.3 || v2.0.0 ", ["1.2.3", "2.0.0"]],
+    ];
+    for (const name of ["a", "a.b", "@s/a"]) {
+      for (const [union, versions] of unions) {
+        const rule = parseExcludeRule(`${name}@${union}`);
+        expect(rule.versions).toEqual(versions);
+        expect(NAMES.filter((n) => rule.namePattern.test(n))).toEqual([name]);
+      }
+      for (const wrong of ["", "^1.0.0", "1.x", "1.2.3 ||", "latest"]) {
+        expect(() => parseExcludeRule(`${name}@${wrong}`)).toThrow(
+          InvalidReleaseAgeExcludeError,
+        );
+      }
+      expect(() => parseExcludeRule(`${name}*@1.2.3`)).toThrow(
+        InvalidReleaseAgeExcludeError,
+      );
+    }
+    for (const pattern of PATTERNS) {
+      const rule = parseExcludeRule(pattern);
+      expect(rule.versions).toEqual([]);
+      for (const name of NAMES) {
+        expect(rule.namePattern.test(name)).toBe(matches(pattern, name));
+      }
+    }
+  });
+});
+
+describe("exemptVersions", () => {
+  it("gathers what every matching rule exempts, all versions at once if one does", () => {
+    const rules = ["a", "a*", "a@1.0.0", "a@2.0.0 || 3.0.0", "b", "b@4.0.0"];
+    for (let picked = 0; picked < 2 ** rules.length; picked++) {
+      const kept = rules.filter((_, nth) => (picked >> nth) & 1);
+      const exempt = exemptVersions(policy(60, kept), "a");
+      if (kept.includes("a") || kept.includes("a*")) {
+        expect(exempt).toBe(true);
+        continue;
+      }
+      expect(exempt).toEqual([
+        ...(kept.includes("a@1.0.0") ? ["1.0.0"] : []),
+        ...(kept.includes("a@2.0.0 || 3.0.0") ? ["2.0.0", "3.0.0"] : []),
+      ]);
+    }
+  });
+});
+
+describe("isPrerelease", () => {
+  it("is told by what follows a hyphen before any build", () => {
+    for (const release of ["0.0.1", "1.0.0", "10.20.30"]) {
+      for (const build of ["", "+build", "+a-b"]) {
+        expect(isPrerelease(`${release}${build}`)).toBe(false);
+        for (const stage of ["0", "beta", "rc.1", "a-b"]) {
+          expect(isPrerelease(`${release}-${stage}${build}`)).toBe(true);
+        }
+      }
+    }
+  });
+});
+
+describe("repointLatest", () => {
+  it("moves to the highest admitted version below it of its own stage, a sound one first", () => {
+    const versions = ["1.0.0", "1.1.0-rc.1", "1.1.0", "2.0.0-rc.1", "2.0.0"];
+    for (let picked = 0; picked < 2 ** versions.length; picked++) {
+      const admitted = versions.filter((_, nth) => (picked >> nth) & 1);
+      for (const latest of versions) {
+        for (const deprecated of [[], ["1.0.0"], ["1.1.0"], versions]) {
+          const pool = { versions, latest, deprecated: new Set(deprecated) };
+          const landed = repointLatest(pool, admitted);
+
+          expect(repointLatest(pool, admitted.toReversed())).toBe(landed);
+          if (admitted.includes(latest)) {
+            expect(landed).toBe(latest);
+            continue;
+          }
+          const below = versions
+            .slice(0, versions.indexOf(latest))
+            .filter(
+              (v) =>
+                admitted.includes(v) &&
+                v.includes("-") === latest.includes("-"),
+            );
+          const sound = below.filter((v) => !deprecated.includes(v));
+          expect(landed).toBe(sound.at(-1) ?? below.at(-1) ?? null);
+        }
+      }
+      const untagged = {
+        versions,
+        latest: null,
+        deprecated: new Set<string>(),
+      };
+      expect(repointLatest(untagged, admitted)).toBeNull();
     }
   });
 });

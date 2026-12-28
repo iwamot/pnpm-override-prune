@@ -11,7 +11,7 @@ export interface VersionPool {
   readonly deprecated: ReadonlySet<string>;
 }
 
-function maxSatisfyingIn(
+export function maxSatisfyingIn(
   versions: readonly string[],
   spec: string,
 ): string | null {
@@ -51,7 +51,7 @@ export function pickVersion(spec: string, pool: VersionPool): string | null {
  * release is tried first. Null when the pick is not deprecated or nothing
  * else qualifies.
  */
-function nonDeprecatedPick(
+export function nonDeprecatedPick(
   spec: string,
   pool: VersionPool,
   picked: string,
@@ -74,7 +74,7 @@ function nonDeprecatedPick(
   return maxSatisfyingIn(fresh, spec);
 }
 
-function sameReleaseAs(a: string, b: string): boolean {
+export function sameReleaseAs(a: string, b: string): boolean {
   return (
     major(a) === major(b) && minor(a) === minor(b) && patch(a) === patch(b)
   );

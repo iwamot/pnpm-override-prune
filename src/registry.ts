@@ -62,7 +62,7 @@ const DEP_FIELDS = [
   "optionalDependencies",
 ] as const;
 
-function mergeDepFields(
+export function mergeDepFields(
   versionRecord: Record<string, unknown>,
 ): ReadonlyMap<string, string> {
   const merged = new Map<string, string>();
@@ -84,7 +84,7 @@ function mergeDepFields(
   return merged;
 }
 
-function parseDate(value: unknown): Date | null {
+export function parseDate(value: unknown): Date | null {
   if (typeof value !== "string") {
     return null;
   }
@@ -92,7 +92,7 @@ function parseDate(value: unknown): Date | null {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
-function parsePublishTimes(
+export function parsePublishTimes(
   time: unknown,
   versions: ReadonlyMap<string, PackageVersionMeta>,
 ): ReadonlyMap<string, Date> | null {

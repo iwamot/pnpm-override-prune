@@ -1,7 +1,10 @@
 import { describe, expect, it } from "bun:test";
 import {
   computeNaturalResolutions,
+  maxSatisfyingIn,
+  nonDeprecatedPick,
   pickVersion,
+  sameReleaseAs,
   type VersionPool,
 } from "../src/resolve.ts";
 
@@ -166,5 +169,75 @@ describe("pickVersion", () => {
       }
     }
     expect(pickVersion("latest", pool(versions))).toBeNull();
+  });
+});
+
+const ORDERED = ["1.0.0", "1.1.0-rc.1", "1.1.0-rc.2", "1.1.0", "2.0.0"];
+
+describe("maxSatisfyingIn", () => {
+  it("is the last of those in order that the range allows, and no prerelease unasked", () => {
+    const allowed: Record<string, readonly string[]> = {
+      "*": ["1.0.0", "1.1.0", "2.0.0"],
+      "^1.0.0": ["1.0.0", "1.1.0"],
+      ">=1.1.0-rc.1 <1.1.0": ["1.1.0-rc.1", "1.1.0-rc.2"],
+      "1.0.0 || 2.x": ["1.0.0", "2.0.0"],
+      "3.x": [],
+    };
+    for (let picked = 0; picked < 2 ** ORDERED.length; picked++) {
+      const versions = ORDERED.filter((_, nth) => (picked >> nth) & 1);
+      for (const [spec, inside] of Object.entries(allowed)) {
+        const best = versions.filter((v) => inside.includes(v)).at(-1) ?? null;
+        expect(maxSatisfyingIn(versions, spec)).toBe(best);
+        expect(maxSatisfyingIn(versions.toReversed(), spec)).toBe(best);
+      }
+    }
+  });
+});
+
+describe("nonDeprecatedPick", () => {
+  it("takes nothing in place of a sound pick, and only a sound version the range allows", () => {
+    for (let picked = 0; picked < 2 ** ORDERED.length; picked++) {
+      const deprecated = ORDERED.filter((_, nth) => (picked >> nth) & 1);
+      const sound = ORDERED.filter((v) => !deprecated.includes(v));
+      for (const spec of ["*", "^1.0.0", "2.x"]) {
+        for (const pick of ORDERED) {
+          const given = pool(ORDERED, { deprecated });
+          const instead = nonDeprecatedPick(spec, given, pick);
+          if (sound.includes(pick)) {
+            expect(instead).toBeNull();
+            continue;
+          }
+          // A prerelease gives way to one of the same release under `*`.
+          const siblings = sound.filter(
+            (v) => pick.includes("-") && v.startsWith("1.1.0"),
+          );
+          expect(instead).toBe(
+            (spec === "*" ? siblings.at(-1) : undefined) ??
+              maxSatisfyingIn(sound, spec),
+          );
+          expect(
+            nonDeprecatedPick(spec, pool([pick], { deprecated }), pick),
+          ).toBe(null);
+        }
+      }
+    }
+  });
+});
+
+describe("sameReleaseAs", () => {
+  it("compares the three numbers and nothing after them", () => {
+    const releases = ["1.0.0", "1.0.1", "1.1.0", "2.0.0", "10.0.0"];
+    const ends = ["", "-rc.1", "-0", "+build"];
+    for (const one of releases) {
+      for (const other of releases) {
+        for (const end of ends) {
+          for (const otherEnd of ends) {
+            expect(sameReleaseAs(`${one}${end}`, `${other}${otherEnd}`)).toBe(
+              one === other,
+            );
+          }
+        }
+      }
+    }
   });
 });
