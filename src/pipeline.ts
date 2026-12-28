@@ -46,6 +46,25 @@ function skipReasonToValue(reason: SkipReason): string {
  */
 export type RegistryData = ReadonlyMap<string, PackageMetadata | null>;
 
+export type FetchOutcome =
+  | { readonly kind: "found"; readonly metadata: PackageMetadata }
+  /** The registry has no package by that name (HTTP 404). */
+  | { readonly kind: "missing" }
+  /** Anything else: network error, non-404 status, malformed metadata. */
+  | { readonly kind: "failed"; readonly message: string };
+
+export function registryDataOf(
+  outcomes: Iterable<readonly [name: string, outcome: FetchOutcome]>,
+): RegistryData {
+  const data = new Map<string, PackageMetadata | null>();
+  for (const [name, outcome] of outcomes) {
+    if (outcome.kind !== "missing") {
+      data.set(name, outcome.kind === "found" ? outcome.metadata : null);
+    }
+  }
+  return data;
+}
+
 export interface GatheredSpecs {
   /** What constrains the target without the override applied. */
   readonly requirements: readonly Requirement[];
@@ -111,6 +130,11 @@ function protocolOf(spec: string): string {
 export function targetOf(override: Override): string | null {
   const cat = categorize(override.key, override.spec);
   return cat.kind === "target" ? cat.name : null;
+}
+
+/** The packages that the entries which are not skipped pin. */
+export function targetsOf(overrides: readonly Override[]): ReadonlySet<string> {
+  return new Set(overrides.map(targetOf).filter((target) => target !== null));
 }
 
 export function evaluateOverride(

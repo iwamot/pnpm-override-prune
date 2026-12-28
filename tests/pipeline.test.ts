@@ -9,8 +9,11 @@ import {
   collectNeededRegistryPackages,
   collectPackagesForOverride,
   evaluateOverride,
+  type FetchOutcome,
   gatherSpecsForTarget,
+  registryDataOf,
   targetOf,
+  targetsOf,
 } from "../src/pipeline.ts";
 import type { PackageMetadata, PackageVersionMeta } from "../src/registry.ts";
 import { createReleasePolicy } from "../src/release-age.ts";
@@ -910,6 +913,54 @@ describe("evaluateOverride with a release-age policy", () => {
           ).toEqual({ status, value });
         }
       }
+    }
+  });
+});
+
+describe("registryDataOf", () => {
+  it("keeps found metadata, marks a failed fetch, and leaves out a package the registry does not know", () => {
+    const metadata = makeMetadata("any", { "1.0.0": {} });
+    const kinds: readonly (readonly [
+      FetchOutcome,
+      PackageMetadata | null | undefined,
+    ])[] = [
+      [{ kind: "found", metadata }, metadata],
+      [{ kind: "failed", message: "HTTP 500" }, null],
+      [{ kind: "missing" }, undefined],
+    ];
+    for (const [a, expectedA] of kinds) {
+      for (const [b, expectedB] of kinds) {
+        const data = registryDataOf([
+          ["a", a],
+          ["@scope/b", b],
+        ]);
+        expect(data.get("a")).toBe(expectedA);
+        expect(data.get("@scope/b")).toBe(expectedB);
+        expect(data.size).toBe(
+          [expectedA, expectedB].filter((e) => e !== undefined).length,
+        );
+      }
+    }
+  });
+});
+
+describe("targetsOf", () => {
+  it("names each pinned package once, whatever its selector, and nothing for skipped entries", () => {
+    const cases = [
+      [PKG_OVERRIDE("foo", "1.0.0"), "foo"],
+      [PKG_OVERRIDE("foo@^1.0.0", "1.2.0"), "foo"],
+      [PKG_OVERRIDE("@scope/pkg@<2", ">=2.0.0"), "@scope/pkg"],
+      [PKG_OVERRIDE("parent>child", "1.0.0"), null],
+      [PKG_OVERRIDE("bar", "catalog:"), null],
+    ] as const;
+    for (let mask = 0; mask < 2 ** cases.length; mask++) {
+      const selected = cases.filter((_, index) => (mask & (1 << index)) !== 0);
+      const expected = new Set(
+        selected.flatMap(([, name]) => (name === null ? [] : [name])),
+      );
+      expect(targetsOf(selected.map(([override]) => override))).toEqual(
+        expected,
+      );
     }
   });
 });

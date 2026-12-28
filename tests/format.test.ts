@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import type { Status } from "../src/analyze.ts";
 import {
   entryDisplay,
   entryWidth,
@@ -7,6 +8,8 @@ import {
   formatSectionHeader,
   formatSummary,
   SOURCE_ORDER,
+  sectionsOf,
+  summarize,
 } from "../src/format.ts";
 import type { Override, OverrideSource } from "../src/manifest.ts";
 import type { AuditEntry } from "../src/pipeline.ts";
@@ -128,6 +131,62 @@ describe("audit outcome", () => {
         const options = { prunableCount, fixed, errorCount };
         expect(formatSummary(options)).toBe(notice + failureNotice);
         expect(exitCodeFor(options)).toBe(errorExit ?? pruningExit);
+      }
+    }
+  });
+});
+
+describe("sectionsOf", () => {
+  it("puts every override in the one section of its source, in output order, and makes no empty section", () => {
+    for (let mask = 0; mask < 2 ** SOURCE_ORDER.length; mask++) {
+      const present = SOURCE_ORDER.filter(
+        (_, index) => (mask & (1 << index)) !== 0,
+      );
+      // Interleaved, so that a section has to gather what is apart.
+      const overrides = ["a", "b"].flatMap((key) =>
+        present
+          .toReversed()
+          .map((source): Override => ({ key, spec: "1.0.0", source })),
+      );
+      const sections = sectionsOf(overrides);
+      expect(sections.map(({ source }) => source)).toEqual(present);
+      for (const { source, overrides: inSection } of sections) {
+        expect(inSection).toEqual([
+          { key: "a", spec: "1.0.0", source },
+          { key: "b", spec: "1.0.0", source },
+        ]);
+      }
+    }
+  });
+});
+
+describe("summarize", () => {
+  it("counts prunable and failed entries in any order, and is fixed only when asked to and something is prunable", () => {
+    const entry = (status: Status): AuditEntry => ({
+      override: PKG("foo", ">=1.0.0"),
+      result: { status, value: "" },
+    });
+    for (const prunableCount of [0, 1, 3]) {
+      for (const errorCount of [0, 1, 2]) {
+        for (const others of [[], ["keep", "skip"]] as const) {
+          const entries = [
+            ...Array.from({ length: prunableCount }, () => entry("prune")),
+            ...others.map(entry),
+            ...Array.from({ length: errorCount }, () => entry("error")),
+          ];
+          for (const ordered of [entries, entries.toReversed()]) {
+            expect(summarize(ordered, false)).toEqual({
+              prunableCount,
+              errorCount,
+              fixed: false,
+            });
+            expect(summarize(ordered, true)).toEqual({
+              prunableCount,
+              errorCount,
+              fixed: prunableCount !== 0,
+            });
+          }
+        }
       }
     }
   });

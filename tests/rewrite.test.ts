@@ -1,8 +1,9 @@
 import { describe, expect, it } from "bun:test";
 import { parse } from "yaml";
-import type { PackageJsonContainer } from "../src/manifest.ts";
+import type { OverrideSource, PackageJsonContainer } from "../src/manifest.ts";
 import {
   type PackageJsonRemoval,
+  pruneManifests,
   removeFromPackageJson,
   removeFromWorkspaceYaml,
 } from "../src/rewrite.ts";
@@ -266,6 +267,99 @@ describe("removeFromWorkspaceYaml", () => {
         );
         expect(removeFromWorkspaceYaml(before, [])).toBe(before);
       }
+    }
+  });
+});
+
+describe("pruneManifests", () => {
+  it("removes exactly the prunable entries, each from its own location, and leaves a file with none alone", () => {
+    // The same key everywhere, so only the location can tell entries apart.
+    const locations = [
+      "package.json:overrides",
+      "package.json:pnpm.overrides",
+      "package.json:aube.overrides",
+      "package.json:resolutions",
+      "workspace",
+    ] as const;
+    const contentsWith = (kept: (index: number) => boolean) => {
+      const mapping = (index: number) => ({
+        ...(kept(index) ? { foo: "1.0.0" } : {}),
+        other: "2.0.0",
+      });
+      return {
+        packageJson: {
+          overrides: mapping(0),
+          pnpm: { overrides: mapping(1) },
+          aube: { overrides: mapping(2) },
+          resolutions: mapping(3),
+        },
+        workspace: { overrides: mapping(4) },
+      };
+    };
+    const before = contentsWith(() => true);
+    const contents = {
+      packageJson: JSON.stringify(before.packageJson),
+      workspace: JSON.stringify(before.workspace),
+    };
+    for (const workspaceFilename of [
+      "pnpm-workspace.yaml",
+      "aube-workspace.yaml",
+    ] as const) {
+      for (const otherStatus of ["keep", "skip", "error"] as const) {
+        for (let mask = 0; mask < 2 ** locations.length; mask++) {
+          const isPruned = (index: number) => (mask & (1 << index)) !== 0;
+          const entries = locations.flatMap((location, index) => {
+            const source: OverrideSource =
+              location === "workspace" ? workspaceFilename : location;
+            return [
+              {
+                override: { key: "foo", spec: "1.0.0", source },
+                result: {
+                  status: isPruned(index) ? "prune" : otherStatus,
+                  value: "",
+                },
+              },
+              {
+                override: { key: "other", spec: "2.0.0", source },
+                result: { status: otherStatus, value: "" },
+              },
+            ] as const;
+          });
+          const expected = contentsWith((index) => !isPruned(index));
+          const inPackageJson = [0, 1, 2, 3].some(isPruned);
+          for (const ordered of [entries, entries.toReversed()]) {
+            const pruned = pruneManifests(contents, ordered);
+            expect(
+              pruned.packageJson === null
+                ? null
+                : JSON.parse(pruned.packageJson),
+            ).toEqual(inPackageJson ? expected.packageJson : null);
+            expect(
+              pruned.workspace === null ? null : parse(pruned.workspace),
+            ).toEqual(isPruned(4) ? expected.workspace : null);
+          }
+        }
+      }
+    }
+  });
+
+  it("prunes package.json when there is no workspace file", () => {
+    const packageJson = JSON.stringify({ overrides: { foo: "1.0.0" } });
+    for (const status of ["prune", "keep", "skip", "error"] as const) {
+      const pruned = pruneManifests({ packageJson, workspace: null }, [
+        {
+          override: {
+            key: "foo",
+            spec: "1.0.0",
+            source: "package.json:overrides",
+          },
+          result: { status, value: "" },
+        },
+      ]);
+      expect(pruned.workspace).toBeNull();
+      expect(
+        pruned.packageJson === null ? null : JSON.parse(pruned.packageJson),
+      ).toEqual(status === "prune" ? { overrides: {} } : null);
     }
   });
 });
