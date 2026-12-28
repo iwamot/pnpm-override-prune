@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { failureMessage, retryDelay } from "../src/retry.ts";
+import { failureMessage, isTransient, retryDelay } from "../src/retry.ts";
 
 describe("retryDelay", () => {
   it("applies the retry schedule to transient failures and stops on other statuses", () => {
@@ -47,6 +47,16 @@ describe("failureMessage", () => {
           );
         }
       }
+    }
+  });
+});
+
+describe("isTransient", () => {
+  it("holds for no answer, for a server's failure, and for being too fast", () => {
+    expect(isTransient({ kind: "thrown" })).toBe(true);
+    for (let status = 300; status < 600; status++) {
+      const passing = status === 429 || Math.floor(status / 100) === 5;
+      expect(isTransient({ kind: "status", status })).toBe(passing);
     }
   });
 });

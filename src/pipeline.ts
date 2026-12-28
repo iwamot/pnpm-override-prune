@@ -26,7 +26,7 @@ export interface AuditEntry {
   readonly result: Result;
 }
 
-function skipReasonToValue(reason: SkipReason): string {
+export function skipReasonToValue(reason: SkipReason): string {
   switch (reason) {
     case "nested-key":
       return "(nested key)";
@@ -121,7 +121,7 @@ export function gatherSpecsForTarget(
   };
 }
 
-function protocolOf(spec: string): string {
+export function protocolOf(spec: string): string {
   const colon = spec.indexOf(":");
   return colon === -1 ? spec : spec.slice(0, colon + 1);
 }
@@ -205,7 +205,7 @@ export function evaluateOverride(
   );
 }
 
-function packagesForTarget(
+export function packagesForTarget(
   target: string,
   lockfile: Lockfile,
 ): readonly string[] {

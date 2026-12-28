@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { parse } from "yaml";
 import type { OverrideSource, PackageJsonContainer } from "../src/manifest.ts";
 import {
+  detectJsonIndent,
   type PackageJsonRemoval,
   pruneManifests,
   removeFromPackageJson,
@@ -361,5 +362,21 @@ describe("pruneManifests", () => {
         pruned.packageJson === null ? null : JSON.parse(pruned.packageJson),
       ).toEqual(status === "prune" ? { overrides: {} } : null);
     }
+  });
+});
+
+describe("detectJsonIndent", () => {
+  it("finds the indent the text was written with, and two spaces where it has none", () => {
+    for (const value of [{ a: 1 }, { a: { b: ["  c", "\td"] } }, [[1], 2]]) {
+      for (const indent of [1, 2, 3, 4, 8, "\t", "\t\t"]) {
+        const text = JSON.stringify(value, null, indent);
+        for (const written of [text, `${text}\n`, `\n${text}`]) {
+          const found = detectJsonIndent(written);
+          expect(JSON.stringify(value, null, found)).toBe(text);
+        }
+      }
+      expect(detectJsonIndent(JSON.stringify(value))).toBe(2);
+    }
+    expect(detectJsonIndent("")).toBe(2);
   });
 });

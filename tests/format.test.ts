@@ -1,12 +1,16 @@
 import { describe, expect, it } from "bun:test";
 import type { Status } from "../src/analyze.ts";
+import { parseArgs } from "../src/args.ts";
 import {
   entryDisplay,
   entryWidth,
+  entryWord,
   exitCodeFor,
+  formatHelp,
   formatLine,
   formatSectionHeader,
   formatSummary,
+  formatVersion,
   SOURCE_ORDER,
   sectionsOf,
   summarize,
@@ -188,6 +192,35 @@ describe("summarize", () => {
           }
         }
       }
+    }
+  });
+});
+
+describe("entryWord", () => {
+  it("is singular for one alone", () => {
+    for (let count = 0; count < 120; count++) {
+      expect(entryWord(count)).toBe(count === 1 ? "entry" : "entries");
+    }
+  });
+});
+
+describe("formatVersion", () => {
+  it("gives the version as the last word of its one line", () => {
+    for (const version of ["0.0.0", "1.2.3", "10.0.0-beta.1"]) {
+      const words = formatVersion(version).split(" ");
+      expect(words).toEqual(["pnpm-override-prune", `${version}\n`]);
+    }
+  });
+});
+
+describe("formatHelp", () => {
+  it("lists the options there are, and none that is refused", () => {
+    const options = formatHelp().match(/(?<=\s)--?[a-z]+/g) ?? [];
+    expect(options.toSorted()).toEqual(
+      ["--fix", "--help", "--version", "-h", "-v"].toSorted(),
+    );
+    for (const option of options) {
+      expect(parseArgs([option]).kind).not.toBe("error");
     }
   });
 });

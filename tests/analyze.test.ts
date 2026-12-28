@@ -1,11 +1,13 @@
 import { describe, expect, it } from "bun:test";
-import { satisfies } from "semver";
+import { gt, Range, satisfies } from "semver";
 import {
   categorize,
   classify,
+  demandOf,
   hasProtocolPrefix,
   isNestedKey,
   isResolvableSpec,
+  isWithin,
   parseKey,
   upperBoundOf,
 } from "../src/analyze.ts";
@@ -440,5 +442,89 @@ describe("classify", () => {
         value: version,
       });
     }
+  });
+});
+
+// Every limit the ranges below have lies inside these versions.
+const MAJORS = [0, 1, 2, 3, 4];
+const RELEASES = MAJORS.flatMap((major) =>
+  [0, 1, 2, 3].flatMap((minor) =>
+    [0, 1, 2].map((patch) => `${major}.${minor}.${patch}`),
+  ),
+);
+const RANGES = [
+  "*",
+  "1.x",
+  "^1.2.0",
+  "~1.2.0",
+  "1.2.0",
+  ">=1.0.0",
+  ">1.2.0",
+  "<2.0.0",
+  "<=2.0.0",
+  ">=1.0.0 <3.0.0",
+];
+const allows = (range: string, version: string) =>
+  satisfies(version, range, { includePrerelease: true });
+
+describe("isWithin", () => {
+  it("holds exactly when the outer range allows all that the spec does", () => {
+    const versions = MAJORS.flatMap((major) => [
+      `${major}.0.0-beta.1`,
+      ...RELEASES.filter((v) => v.startsWith(`${major}.`)),
+    ]);
+    for (const outer of RANGES) {
+      for (const spec of [...RANGES, "~1.2.0 || 3.x", "1.x || 2.x"]) {
+        // As semver writes a range out, "1.x" starts at 1.0.0 itself.
+        const inside = versions
+          .filter((v) => allows(new Range(spec).range, v))
+          .every((v) => allows(outer, v));
+        expect([spec, outer, isWithin(spec, outer)]).toEqual([
+          spec,
+          outer,
+          inside,
+        ]);
+      }
+      // The tag can move to any version.
+      expect(isWithin("latest", outer)).toBe(outer === "*");
+    }
+  });
+});
+
+describe("demandOf", () => {
+  it("asks for the versions of a range and for consumers that never pass all of them", () => {
+    for (const spec of RANGES) {
+      const demand = demandOf(spec, "1.2.0");
+      const allowed = RELEASES.filter((v) => allows(spec, v));
+      for (const version of RELEASES) {
+        expect(demand.isMetBy(version)).toBe(allowed.includes(version));
+      }
+      for (const consumer of [...RANGES, "0.x || 3.x"]) {
+        const passes = RELEASES.some(
+          (v) => allows(consumer, v) && allowed.every((a) => gt(v, a)),
+        );
+        expect([spec, consumer, demand.isKeptBy(consumer)]).toEqual([
+          spec,
+          consumer,
+          !passes,
+        ]);
+      }
+      expect(demand.isKeptBy("latest")).toBe(demand.isKeptBy("*"));
+    }
+  });
+
+  it("asks for the tagged version alone, and for consumers that follow the tag up", () => {
+    for (const latest of RELEASES.slice(0, -1)) {
+      const demand = demandOf("latest", latest);
+      expect(RELEASES.filter(demand.isMetBy)).toEqual([latest]);
+      expect(demand.isKeptBy("latest")).toBe(true);
+      for (const consumer of RANGES) {
+        const follows = RELEASES.filter((v) => !gt(latest, v)).every((v) =>
+          allows(consumer, v),
+        );
+        expect(demand.isKeptBy(consumer)).toBe(follows);
+      }
+    }
+    expect(RELEASES.filter(demandOf("latest", null).isMetBy)).toEqual([]);
   });
 });

@@ -1,7 +1,10 @@
 import { describe, expect, it } from "bun:test";
 import { stringify } from "yaml";
 import {
+  extractImporterPaths,
+  extractImporterVersions,
   extractMainDocument,
+  extractTransitiveParents,
   MalformedLockfileError,
   parseLockfile,
   parseResolvedVersion,
@@ -386,6 +389,133 @@ describe("extractMainDocument", () => {
             expect(parseLockfile(encoded)).toEqual(reference);
           }
         }
+      }
+    }
+  });
+});
+
+const NO_MAPPINGS: readonly unknown[] = [undefined, null, 1, "a", ["a"]];
+const PEERS = ["", "(peer@1.0.0)", "(@s/peer@1.0.0(deep@2.0.0))"];
+
+describe("MalformedLockfileError", () => {
+  it("tells what is malformed, and keeps what caused it", () => {
+    for (const message of ["", "root must be an object"]) {
+      for (const cause of [undefined, new Error("yaml")]) {
+        const error = new MalformedLockfileError(message, { cause });
+        expect(error.message).toBe(`malformed lockfile: ${message}`);
+        expect(error.name).toBe("MalformedLockfileError");
+        expect(error.cause).toBe(cause);
+      }
+    }
+  });
+});
+
+describe("extractImporterPaths", () => {
+  it("lists each importer once, in order, whatever it holds", () => {
+    for (const paths of [[], ["."], [".", "packages/a"], ["b", ".", "a"]]) {
+      for (const value of [...NO_MAPPINGS, {}]) {
+        const importers = Object.fromEntries(paths.map((p) => [p, value]));
+        expect(extractImporterPaths({ importers, other: 1 })).toEqual(paths);
+      }
+    }
+    for (const importers of NO_MAPPINGS) {
+      expect(extractImporterPaths({ importers })).toEqual([]);
+    }
+  });
+});
+
+describe("extractImporterVersions", () => {
+  it("gives what each importer installs under its own path, without the peers", () => {
+    const fields = ["dependencies", "devDependencies", "optionalDependencies"];
+    for (const first of fields) {
+      for (const second of fields) {
+        for (const peers of PEERS) {
+          const importers = {
+            ".": {
+              [first]: { a: { specifier: "^1", version: `1.2.3${peers}` } },
+            },
+            "packages/x": {
+              [second]: {
+                a: { version: `2.0.0${peers}` },
+                "@s/b": { version: "link:../y" },
+                unread: "1.0.0",
+                unversioned: { version: 1 },
+              },
+              peerDependencies: { c: { version: "1.0.0" } },
+            },
+          };
+          expect(extractImporterVersions({ importers })).toEqual(
+            new Map([
+              [".", new Map([["a", "1.2.3"]])],
+              [
+                "packages/x",
+                new Map([
+                  ["a", "2.0.0"],
+                  ["@s/b", "link:../y"],
+                ]),
+              ],
+            ]),
+          );
+        }
+      }
+    }
+    for (const value of NO_MAPPINGS) {
+      expect(extractImporterVersions({ importers: value })).toEqual(new Map());
+      for (const importer of [value, { dependencies: value }]) {
+        expect(
+          extractImporterVersions({ importers: { ".": importer } }),
+        ).toEqual(new Map([[".", new Map()]]));
+      }
+    }
+  });
+});
+
+describe("extractTransitiveParents", () => {
+  it("turns what each package depends on into what depends on each", () => {
+    const parents = ["a@1.0.0", "a@2.0.0(p@1.0.0)", "@s/b@1.0.0"];
+    const targets = ["x", "@s/y"];
+    const edges = parents.flatMap((parent) =>
+      targets.map((target) => ({ parent, target })),
+    );
+    for (let picked = 0; picked < 2 ** edges.length; picked++) {
+      const kept = edges.filter((_, nth) => (picked >> nth) & 1);
+      for (const field of ["dependencies", "optionalDependencies"]) {
+        const snapshots = Object.fromEntries(
+          parents.map((parent) => [
+            parent,
+            {
+              [field]: Object.fromEntries(
+                kept
+                  .filter((edge) => edge.parent === parent)
+                  .map((edge) => [edge.target, "3.0.0(p@1.0.0)"]),
+              ),
+            },
+          ]),
+        );
+        const found = extractTransitiveParents({ snapshots });
+        expect(
+          [...found]
+            .flatMap(([target, list]) =>
+              list.map(({ parentKey, resolvedVersion }) => {
+                expect(resolvedVersion).toBe("3.0.0");
+                return `${target} < ${parentKey}`;
+              }),
+            )
+            .toSorted(),
+        ).toEqual(kept.map((e) => `${e.target} < ${e.parent}`).toSorted());
+      }
+    }
+  });
+
+  it("finds nothing in what is no mapping", () => {
+    for (const value of NO_MAPPINGS) {
+      for (const snapshots of [
+        value,
+        { "a@1.0.0": value },
+        { "a@1.0.0": { dependencies: value } },
+        { "a@1.0.0": { dependencies: { x: value === "a" ? 1 : value } } },
+      ]) {
+        expect(extractTransitiveParents({ snapshots })).toEqual(new Map());
       }
     }
   });

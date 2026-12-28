@@ -74,7 +74,9 @@ function appendToMultiMap<K, V>(map: Map<K, V[]>, key: K, value: V): void {
   }
 }
 
-function extractImporterPaths(raw: Record<string, unknown>): readonly string[] {
+export function extractImporterPaths(
+  raw: Record<string, unknown>,
+): readonly string[] {
   const importers = raw.importers;
   if (!isObject(importers)) {
     return [];
@@ -82,7 +84,7 @@ function extractImporterPaths(raw: Record<string, unknown>): readonly string[] {
   return Object.keys(importers);
 }
 
-function extractImporterVersions(
+export function extractImporterVersions(
   raw: Record<string, unknown>,
 ): ReadonlyMap<string, ReadonlyMap<string, string>> {
   const importers = isObject(raw.importers) ? raw.importers : {};
@@ -106,7 +108,7 @@ function extractImporterVersions(
   );
 }
 
-function extractTransitiveParents(
+export function extractTransitiveParents(
   raw: Record<string, unknown>,
 ): ReadonlyMap<string, readonly ParentRequirement[]> {
   const map = new Map<string, ParentRequirement[]>();

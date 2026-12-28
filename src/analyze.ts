@@ -142,7 +142,7 @@ export function categorize(key: string, spec: string): Categorization {
   return { kind: "target", name, selector, spec };
 }
 
-function isWithin(spec: string, outer: string): boolean {
+export function isWithin(spec: string, outer: string): boolean {
   const range = new Range(spec === LATEST_TAG ? "*" : spec).range;
   return subset(range, outer, { includePrerelease: true });
 }
@@ -153,7 +153,7 @@ interface Demand {
   readonly isKeptBy: (spec: string) => boolean;
 }
 
-function demandOf(spec: string, latest: string | null): Demand {
+export function demandOf(spec: string, latest: string | null): Demand {
   if (spec === LATEST_TAG) {
     return {
       isMetBy: (version) => version === latest,

@@ -39,7 +39,7 @@ export interface ReleasePolicy {
   readonly exclude: readonly ExcludeRule[];
 }
 
-function namePatternToRegExp(pattern: string): RegExp {
+export function namePatternToRegExp(pattern: string): RegExp {
   const escaped = pattern
     .split("*")
     .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
@@ -51,7 +51,7 @@ function namePatternToRegExp(pattern: string): RegExp {
  * One `minimumReleaseAgeExclude` entry: a package name (with `*` wildcards),
  * or `name@1.2.3 || 1.2.4` naming exact versions of one package.
  */
-function parseExcludeRule(pattern: string): ExcludeRule {
+export function parseExcludeRule(pattern: string): ExcludeRule {
   const at = pattern.indexOf("@", pattern.startsWith("@") ? 1 : 0);
   if (at === -1) {
     return { namePattern: namePatternToRegExp(pattern), versions: [] };
@@ -93,7 +93,7 @@ export function createReleasePolicy(
 }
 
 /** `true` when every version is exempt; otherwise the exempt versions. */
-function exemptVersions(
+export function exemptVersions(
   policy: ReleasePolicy,
   name: string,
 ): true | readonly string[] {
@@ -145,7 +145,7 @@ export function publishedPool(meta: PackageMetadata): VersionPool {
   };
 }
 
-function isPrerelease(version: string): boolean {
+export function isPrerelease(version: string): boolean {
   return prerelease(version) !== null;
 }
 
@@ -155,7 +155,7 @@ function isPrerelease(version: string): boolean {
  * a non-deprecated one. Mirrors how pnpm repoints dist-tags when filtering
  * a packument by publish date.
  */
-function repointLatest(
+export function repointLatest(
   pool: VersionPool,
   admitted: readonly string[],
 ): string | null {

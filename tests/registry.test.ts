@@ -1,8 +1,11 @@
 import { describe, expect, it } from "bun:test";
 import {
   MalformedRegistryResponseError,
+  mergeDepFields,
   type PackageVersionMeta,
+  parseDate,
   parsePackageMetadata,
+  parsePublishTimes,
   requestHeaders,
 } from "../src/registry.ts";
 
@@ -259,5 +262,84 @@ describe("parsePackageMetadata", () => {
     expect(() => parsePackageMetadata({ name: "x" }, "x")).toThrow(
       MalformedRegistryResponseError,
     );
+  });
+});
+
+describe("MalformedRegistryResponseError", () => {
+  it("tells what is malformed", () => {
+    for (const message of ["", "root must be an object"]) {
+      const error = new MalformedRegistryResponseError(message);
+      expect(error.message).toBe(`malformed registry response: ${message}`);
+      expect(error.name).toBe("MalformedRegistryResponseError");
+    }
+  });
+});
+
+describe("mergeDepFields", () => {
+  it("takes each name from the first field that has it as text", () => {
+    const fields = ["dependencies", "peerDependencies", "optionalDependencies"];
+    const values = [undefined, "^1", 1, null];
+    for (const one of values) {
+      for (const two of values) {
+        for (const three of values) {
+          const given = [one, two, three];
+          const record = Object.fromEntries(
+            fields.map((field, nth) => [
+              field,
+              { a: given[nth] === "^1" ? `^${nth}` : given[nth], [field]: "1" },
+            ]),
+          );
+          const merged = mergeDepFields({
+            devDependencies: { d: "1" },
+            ...record,
+          });
+          const first = given.indexOf("^1");
+          expect(merged.get("a")).toBe(first === -1 ? undefined : `^${first}`);
+          expect([...merged.keys()].filter((k) => k !== "a")).toEqual(fields);
+        }
+      }
+    }
+    for (const value of [undefined, null, 1, "a", ["a"]]) {
+      expect(mergeDepFields({ dependencies: value }).size).toBe(0);
+    }
+  });
+});
+
+describe("parseDate", () => {
+  it("reads back the moment that was written, and nothing else as one", () => {
+    for (const moment of [0, 1, 951_782_400_000, 1_796_208_575_627]) {
+      const date = new Date(moment);
+      expect(parseDate(date.toISOString())).toEqual(date);
+    }
+    for (const value of [undefined, null, 0, {}, "", "soon", "2026-13-01"]) {
+      expect(parseDate(value)).toBeNull();
+    }
+  });
+});
+
+describe("parsePublishTimes", () => {
+  it("dates the versions there are, as far as they have a date", () => {
+    const at = "2026-01-02T03:04:05.000Z";
+    const times = [undefined, at, "soon", 1];
+    for (const one of times) {
+      for (const two of times) {
+        const versions = new Map(
+          ["1.0.0", "2.0.0"].map((version) => [
+            version,
+            { version, dependencies: new Map(), deprecated: false },
+          ]),
+        );
+        const time = { created: at, "0.1.0": at, "1.0.0": one, "2.0.0": two };
+        const dated = [...versions.keys()].filter(
+          (_, nth) => [one, two][nth] === at,
+        );
+        expect(parsePublishTimes(time, versions)).toEqual(
+          new Map(dated.map((version) => [version, new Date(at)])),
+        );
+        for (const none of [undefined, null, at, [at]]) {
+          expect(parsePublishTimes(none, versions)).toBeNull();
+        }
+      }
+    }
   });
 });

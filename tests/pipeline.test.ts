@@ -11,7 +11,10 @@ import {
   evaluateOverride,
   type FetchOutcome,
   gatherSpecsForTarget,
+  packagesForTarget,
+  protocolOf,
   registryDataOf,
+  skipReasonToValue,
   targetOf,
   targetsOf,
 } from "../src/pipeline.ts";
@@ -961,6 +964,62 @@ describe("targetsOf", () => {
       expect(targetsOf(selected.map(([override]) => override))).toEqual(
         expected,
       );
+    }
+  });
+});
+
+describe("skipReasonToValue", () => {
+  it("says each reason in words of its own", () => {
+    const reasons = [
+      "nested-key",
+      "unsupported-selector",
+      "protocol-spec",
+      "unsupported-spec",
+    ] as const;
+    expect(reasons.map(skipReasonToValue)).toEqual(
+      reasons.map((reason) => `(${reason.replace("-", " ")})`),
+    );
+  });
+});
+
+describe("protocolOf", () => {
+  it("keeps the protocol and nothing of what it points at", () => {
+    for (const protocol of ["catalog:", "workspace:", "git+ssh:", "npm:"]) {
+      for (const rest of ["", "*", "//user:secret@host/a", "a@1:2"]) {
+        expect(protocolOf(`${protocol}${rest}`)).toBe(protocol);
+      }
+    }
+    for (const spec of ["", "next", "user/repo"]) {
+      expect(protocolOf(spec)).toBe(spec);
+    }
+  });
+});
+
+describe("packagesForTarget", () => {
+  it("names the target and each package that depends on it, once", () => {
+    const parents = [
+      "a@1.0.0",
+      "a@2.0.0(p@1.0.0)",
+      "@s/b@1.0.0",
+      "t@1.0.0",
+      "bad",
+    ];
+    for (let picked = 0; picked < 2 ** parents.length; picked++) {
+      const kept = parents.filter((_, nth) => (picked >> nth) & 1);
+      const lockfile = makeLockfile({
+        transitive: {
+          t: kept.map((parent) => ({ parent, resolved: "1.0.0" })),
+          other: [{ parent: "c@1.0.0", resolved: "1.0.0" }],
+        },
+      });
+      const names = packagesForTarget("t", lockfile);
+      expect(names[0]).toBe("t");
+      expect(names.toSorted()).toEqual(
+        ["a", "@s/b", "t"]
+          .filter((n) => n === "t" || kept.some((k) => k.startsWith(`${n}@`)))
+          .toSorted(),
+      );
+      expect(packagesForTarget("missing", lockfile)).toEqual(["missing"]);
     }
   });
 });

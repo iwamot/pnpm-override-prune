@@ -90,7 +90,7 @@ export function summarize(
   };
 }
 
-function entryWord(count: number): string {
+export function entryWord(count: number): string {
   return count === 1 ? "entry" : "entries";
 }
 
