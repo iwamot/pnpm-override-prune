@@ -5,6 +5,7 @@ import {
   type PackageJsonContainer,
   packageJsonMappingAt,
 } from "./manifest.ts";
+import type { AuditEntry } from "./pipeline.ts";
 
 function detectJsonIndent(content: string): string | number {
   const match = content.match(/^([\t ]+)/m);
@@ -72,4 +73,47 @@ export function removeFromWorkspaceYaml(
     overridesNode.delete(key);
   }
   return doc.toString();
+}
+
+export interface ManifestContents {
+  readonly packageJson: string;
+  readonly workspace: string | null;
+}
+
+export interface PrunedManifests {
+  /** The new content, or null when nothing is pruned from the file. */
+  readonly packageJson: string | null;
+  readonly workspace: string | null;
+}
+
+/** Remove each entry judged prunable from the location it is written in. */
+export function pruneManifests(
+  { packageJson, workspace }: ManifestContents,
+  entries: readonly AuditEntry[],
+): PrunedManifests {
+  const fromPackageJson = new Map<PackageJsonContainer, string[]>();
+  const fromWorkspace: string[] = [];
+  for (const { override, result } of entries) {
+    if (result.status !== "prune") {
+      continue;
+    }
+    const { key, source } = override;
+    if (source === "pnpm-workspace.yaml" || source === "aube-workspace.yaml") {
+      fromWorkspace.push(key);
+    } else {
+      const keys = fromPackageJson.get(source) ?? [];
+      keys.push(key);
+      fromPackageJson.set(source, keys);
+    }
+  }
+  return {
+    packageJson:
+      fromPackageJson.size > 0
+        ? removeFromPackageJson(packageJson, fromPackageJson)
+        : null,
+    workspace:
+      workspace !== null && fromWorkspace.length > 0
+        ? removeFromWorkspaceYaml(workspace, fromWorkspace)
+        : null,
+  };
 }

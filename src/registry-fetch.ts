@@ -1,19 +1,12 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import type { RegistryTarget } from "./npmrc.ts";
+import type { FetchOutcome } from "./pipeline.ts";
 import {
-  type PackageMetadata,
   type PackumentForm,
   parsePackageMetadata,
   requestHeaders,
 } from "./registry.ts";
 import { failureMessage, REQUEST_TIMEOUT_MS, retryDelay } from "./retry.ts";
-
-export type FetchOutcome =
-  | { readonly kind: "found"; readonly metadata: PackageMetadata }
-  /** The registry has no package by that name (HTTP 404). */
-  | { readonly kind: "missing" }
-  /** Anything else: network error, non-404 status, malformed metadata. */
-  | { readonly kind: "failed"; readonly message: string };
 
 export interface RegistryClient {
   /** Never rejects; every failure is reported through the outcome. */

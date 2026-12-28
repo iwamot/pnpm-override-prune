@@ -8,16 +8,11 @@ import {
   formatLine,
   formatSectionHeader,
   formatSummary,
-  SOURCE_ORDER,
+  sectionsOf,
+  summarize,
 } from "./format.ts";
-import { type Lockfile, parseLockfile } from "./lockfile.ts";
 import {
   buildWorkspaceDirectDeps,
-  type Override,
-  type PackageJsonContainer,
-  parsePackageJsonOverrides,
-  parseWorkspaceOverrides,
-  parseWorkspaceReleaseAge,
   type WorkspaceDirectDeps,
   type WorkspaceFilename,
 } from "./manifest.ts";
@@ -32,20 +27,17 @@ import {
   collectNeededRegistryPackages,
   collectPackagesForOverride,
   evaluateOverride,
-  targetOf,
+  type FetchOutcome,
+  registryDataOf,
+  targetsOf,
 } from "./pipeline.ts";
-import type { PackageMetadata } from "./registry.ts";
+import { type ParsedProject, parseProject } from "./project.ts";
 import {
   createNpmRegistryClient,
-  type FetchOutcome,
+  type RegistryClient,
 } from "./registry-fetch.ts";
-import {
-  createReleasePolicy,
-  DEFAULT_RELEASE_AGE_SETTINGS,
-  needsPublishTimes,
-  type ReleasePolicy,
-} from "./release-age.ts";
-import { removeFromPackageJson, removeFromWorkspaceYaml } from "./rewrite.ts";
+import { needsPublishTimes, type ReleasePolicy } from "./release-age.ts";
+import { pruneManifests } from "./rewrite.ts";
 
 const WORKSPACE_FILENAMES: readonly WorkspaceFilename[] = [
   "pnpm-workspace.yaml",
@@ -57,9 +49,17 @@ const LOCKFILE_FILENAMES: readonly string[] = [
   "aube-lock.yaml",
 ];
 
-interface FoundFile {
+interface FoundFile<Filename extends string> {
+  readonly filename: Filename;
   readonly path: string;
   readonly content: string;
+}
+
+interface Project extends ParsedProject {
+  readonly packageJson: string;
+  readonly workspace: FoundFile<WorkspaceFilename> | null;
+  readonly directDeps: WorkspaceDirectDeps;
+  readonly registryConfig: RegistryConfig;
 }
 
 async function readFileIfExists(path: string): Promise<string | null> {
@@ -74,15 +74,15 @@ async function readFileIfExists(path: string): Promise<string | null> {
   }
 }
 
-async function findFirstExisting(
+async function findFirstExisting<Filename extends string>(
   dir: string,
-  filenames: readonly string[],
-): Promise<FoundFile | null> {
+  filenames: readonly Filename[],
+): Promise<FoundFile<Filename> | null> {
   for (const filename of filenames) {
     const path = join(dir, filename);
     const content = await readFileIfExists(path);
     if (content !== null) {
-      return { path, content };
+      return { filename, path, content };
     }
   }
   return null;
@@ -105,12 +105,6 @@ async function readWorkspaceDirectDeps(
   return buildWorkspaceDirectDeps(importerContents);
 }
 
-function workspaceFilenameFromPath(path: string): WorkspaceFilename {
-  return path.endsWith("aube-workspace.yaml")
-    ? "aube-workspace.yaml"
-    : "pnpm-workspace.yaml";
-}
-
 async function readRegistryConfig(dir: string): Promise<RegistryConfig> {
   const env = process.env;
   const [projectNpmrc, userNpmrc] = await Promise.all([
@@ -120,38 +114,78 @@ async function readRegistryConfig(dir: string): Promise<RegistryConfig> {
   return buildRegistryConfig({ env, projectNpmrc, userNpmrc });
 }
 
+async function readProject(packageJsonPath: string): Promise<Project> {
+  const packageJson = await readFileIfExists(packageJsonPath);
+  if (packageJson === null) {
+    throw new Error(`file not found: ${packageJsonPath}`);
+  }
+  const dir = dirname(packageJsonPath);
+  const workspace = await findFirstExisting(dir, WORKSPACE_FILENAMES);
+  const lockfile = await findFirstExisting(dir, LOCKFILE_FILENAMES);
+  if (lockfile === null) {
+    throw new Error(
+      `no lockfile found in ${dir} (looked for ${LOCKFILE_FILENAMES.join(", ")})`,
+    );
+  }
+  const parsed = parseProject(
+    { packageJson, workspace, lockfile: lockfile.content },
+    new Date(),
+  );
+  return {
+    ...parsed,
+    packageJson,
+    workspace,
+    directDeps: await readWorkspaceDirectDeps(
+      dir,
+      parsed.lockfile.importerPaths,
+    ),
+    registryConfig: await readRegistryConfig(dir),
+  };
+}
+
 function emitError(message: string): void {
   process.stderr.write(`error: ${message}\n`);
 }
 
-async function applyFix(
+/**
+ * Override targets are the packages whose versions get dated by the
+ * release-age policy, so they alone may need the full packument.
+ */
+async function fetchMetadata(
+  client: RegistryClient,
+  name: string,
+  targets: ReadonlySet<string>,
+  releasePolicy: ReleasePolicy,
+): Promise<FetchOutcome> {
+  const outcome = await client.fetchPackage(name);
+  if (
+    outcome.kind === "found" &&
+    targets.has(name) &&
+    needsPublishTimes(outcome.metadata, releasePolicy, name)
+  ) {
+    return client.fetchPackage(name, "full");
+  }
+  return outcome;
+}
+
+async function writePruned(
   packageJsonPath: string,
-  packageJsonContent: string,
-  workspace: FoundFile | null,
+  project: Project,
   entries: readonly AuditEntry[],
 ): Promise<void> {
-  const fromPackageJson = new Map<PackageJsonContainer, string[]>();
-  const fromWorkspace: string[] = [];
-  for (const entry of entries) {
-    if (entry.result.status !== "prune") {
-      continue;
-    }
-    const source = entry.override.source;
-    if (source === "pnpm-workspace.yaml" || source === "aube-workspace.yaml") {
-      fromWorkspace.push(entry.override.key);
-    } else {
-      const keys = fromPackageJson.get(source) ?? [];
-      keys.push(entry.override.key);
-      fromPackageJson.set(source, keys);
-    }
+  const { workspace } = project;
+  const pruned = pruneManifests(
+    {
+      packageJson: project.packageJson,
+      workspace: workspace === null ? null : workspace.content,
+    },
+    entries,
+  );
+  if (pruned.packageJson !== null) {
+    await writeFile(packageJsonPath, pruned.packageJson);
   }
-  if (fromPackageJson.size > 0) {
-    const updated = removeFromPackageJson(packageJsonContent, fromPackageJson);
-    await writeFile(packageJsonPath, updated);
-  }
-  if (workspace !== null && fromWorkspace.length > 0) {
-    const updated = removeFromWorkspaceYaml(workspace.content, fromWorkspace);
-    await writeFile(workspace.path, updated);
+  if (workspace !== null && pruned.workspace !== null) {
+    await writeFile(workspace.path, pruned.workspace);
   }
 }
 
@@ -159,53 +193,15 @@ export async function runAudit(
   packageJsonPath: string,
   fix: boolean,
 ): Promise<number> {
-  let packageJsonContent: string | null;
-  let workspace: FoundFile | null;
-  let allOverrides: readonly Override[];
-  let lockfile: Lockfile;
-  let workspaceDirectDeps: WorkspaceDirectDeps;
-  let registryConfig: RegistryConfig;
-  let releasePolicy: ReleasePolicy;
+  let project: Project;
   try {
-    packageJsonContent = await readFileIfExists(packageJsonPath);
-    if (packageJsonContent === null) {
-      emitError(`file not found: ${packageJsonPath}`);
-      return 2;
-    }
-    const dir = dirname(packageJsonPath);
-    workspace = await findFirstExisting(dir, WORKSPACE_FILENAMES);
-    const lockResult = await findFirstExisting(dir, LOCKFILE_FILENAMES);
-    if (lockResult === null) {
-      emitError(
-        `no lockfile found in ${dir} (looked for ${LOCKFILE_FILENAMES.join(", ")})`,
-      );
-      return 2;
-    }
-    const fromPackage = parsePackageJsonOverrides(packageJsonContent);
-    const fromWorkspace =
-      workspace === null
-        ? []
-        : parseWorkspaceOverrides(
-            workspace.content,
-            workspaceFilenameFromPath(workspace.path),
-          );
-    allOverrides = [...fromPackage, ...fromWorkspace];
-    lockfile = parseLockfile(lockResult.content);
-    workspaceDirectDeps = await readWorkspaceDirectDeps(
-      dir,
-      lockfile.importerPaths,
-    );
-    registryConfig = await readRegistryConfig(dir);
-    releasePolicy = createReleasePolicy(
-      workspace === null
-        ? DEFAULT_RELEASE_AGE_SETTINGS
-        : parseWorkspaceReleaseAge(workspace.content),
-      new Date(),
-    );
+    project = await readProject(packageJsonPath);
   } catch (e) {
     emitError(e instanceof Error ? e.message : "parse error");
     return 2;
   }
+  const { overrides, lockfile, directDeps, registryConfig, releasePolicy } =
+    project;
 
   // Pre-fire all registry fetches in parallel; the client caches each
   // promise, so output can stream in entry order and await only the
@@ -214,89 +210,49 @@ export async function runAudit(
   const client = createNpmRegistryClient((name) =>
     registryFor(name, registryConfig),
   );
-  const targets = new Set<string>();
-  for (const override of allOverrides) {
-    const target = targetOf(override);
-    if (target !== null) {
-      targets.add(target);
-    }
-  }
-  // Override targets are the packages whose versions get dated by the
-  // release-age policy, so they alone may need the full packument.
-  const metadataFor = async (name: string): Promise<FetchOutcome> => {
-    const outcome = await client.fetchPackage(name);
-    if (
-      outcome.kind === "found" &&
-      targets.has(name) &&
-      needsPublishTimes(outcome.metadata, releasePolicy, name)
-    ) {
-      return client.fetchPackage(name, "full");
-    }
-    return outcome;
-  };
-  for (const name of collectNeededRegistryPackages(allOverrides, lockfile)) {
-    void metadataFor(name).then((outcome) => {
+  const targets = targetsOf(overrides);
+  for (const name of collectNeededRegistryPackages(overrides, lockfile)) {
+    void fetchMetadata(client, name, targets, releasePolicy).then((outcome) => {
       if (outcome.kind === "failed") {
         emitError(outcome.message);
       }
     });
   }
 
-  const collectedEntries: AuditEntry[] = [];
-  let prunableCount = 0;
-  let errorCount = 0;
-
-  for (const source of SOURCE_ORDER) {
-    const sectionEntries = allOverrides.filter((o) => o.source === source);
-    if (sectionEntries.length === 0) {
-      continue;
-    }
-    process.stdout.write(formatSectionHeader(source, sectionEntries.length));
-    const width = entryWidth(sectionEntries);
-    for (const override of sectionEntries) {
-      const fetched = await Promise.all(
-        collectPackagesForOverride(override, lockfile).map(async (name) => ({
-          name,
-          outcome: await metadataFor(name),
-        })),
+  const entries: AuditEntry[] = [];
+  for (const section of sectionsOf(overrides)) {
+    process.stdout.write(
+      formatSectionHeader(section.source, section.overrides.length),
+    );
+    const width = entryWidth(section.overrides);
+    for (const override of section.overrides) {
+      const outcomes = await Promise.all(
+        collectPackagesForOverride(override, lockfile).map(
+          async (name) =>
+            [
+              name,
+              await fetchMetadata(client, name, targets, releasePolicy),
+            ] as const,
+        ),
       );
-      const dataMap = new Map<string, PackageMetadata | null>();
-      for (const { name, outcome } of fetched) {
-        if (outcome.kind === "found") {
-          dataMap.set(name, outcome.metadata);
-        } else if (outcome.kind === "failed") {
-          dataMap.set(name, null);
-        }
-      }
       const result = evaluateOverride(
         override,
         lockfile,
-        workspaceDirectDeps,
-        dataMap,
+        directDeps,
+        registryDataOf(outcomes),
         releasePolicy,
       );
       const entry: AuditEntry = { override, result };
-      collectedEntries.push(entry);
-      if (result.status === "prune") {
-        prunableCount++;
-      } else if (result.status === "error") {
-        errorCount++;
-      }
+      entries.push(entry);
       process.stdout.write(formatLine(entry, width));
     }
     process.stdout.write("\n");
   }
 
-  const fixed = fix && prunableCount > 0;
-  if (fixed) {
-    await applyFix(
-      packageJsonPath,
-      packageJsonContent,
-      workspace,
-      collectedEntries,
-    );
+  const summary = summarize(entries, fix);
+  if (summary.fixed) {
+    await writePruned(packageJsonPath, project, entries);
   }
-  const summary = { prunableCount, errorCount, fixed };
   process.stdout.write(formatSummary(summary));
   return exitCodeFor(summary);
 }

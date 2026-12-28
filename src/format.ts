@@ -1,3 +1,4 @@
+import type { Status } from "./analyze.ts";
 import type { Override, OverrideSource } from "./manifest.ts";
 import type { AuditEntry } from "./pipeline.ts";
 
@@ -16,6 +17,19 @@ export const SOURCE_ORDER: readonly OverrideSource[] = [
   "pnpm-workspace.yaml",
   "aube-workspace.yaml",
 ];
+
+export interface Section {
+  readonly source: OverrideSource;
+  readonly overrides: readonly Override[];
+}
+
+/** The overrides under the location each is written in, in output order. */
+export function sectionsOf(overrides: readonly Override[]): readonly Section[] {
+  return SOURCE_ORDER.map((source) => ({
+    source,
+    overrides: overrides.filter((o) => o.source === source),
+  })).filter((section) => section.overrides.length > 0);
+}
 
 export function entryDisplay(override: Override): string {
   return `${override.key} ${override.spec}`;
@@ -60,6 +74,20 @@ export interface SummaryOptions {
   readonly prunableCount: number;
   readonly errorCount: number;
   readonly fixed: boolean;
+}
+
+export function summarize(
+  entries: readonly AuditEntry[],
+  fix: boolean,
+): SummaryOptions {
+  const countOf = (status: Status) =>
+    entries.filter(({ result }) => result.status === status).length;
+  const prunableCount = countOf("prune");
+  return {
+    prunableCount,
+    errorCount: countOf("error"),
+    fixed: fix && prunableCount > 0,
+  };
 }
 
 function entryWord(count: number): string {
