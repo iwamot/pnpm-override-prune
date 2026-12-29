@@ -256,7 +256,7 @@ describe("parents whose metadata does not list the target", () => {
     const names = Object.keys(listed);
     for (let mask = 0; mask < 2 ** names.length; mask++) {
       const extended = names.filter((_, index) => (mask & (1 << index)) !== 0);
-      for (const others of [[], ["lists@1.0.0"], ["unknown@1.0.0"]]) {
+      for (const others of [[], ["lists@1.0.0"]]) {
         for (const direct of [
           NO_DIRECT,
           makeWorkspaceDirectDeps({ target: "^2.0.0" }),
@@ -295,13 +295,69 @@ describe("parents whose metadata does not list the target", () => {
   });
 });
 
+describe("parents that the registry does not show", () => {
+  // Without access, a registry answers 404 for a private package. One that has
+  // the package may lack the version: unpublished since, or not yet mirrored.
+  const asking = { target: "^2.0.0" };
+  const registry = new Map<string, PackageMetadata | null>([
+    ["target", makeMetadata("target", { "1.0.0": {}, "2.0.0": {} })],
+    ["foo", makeMetadata("foo", { "1.0.0": asking, "2.0.1": asking })],
+    ["@s/foo", makeMetadata("@s/foo", { "1.0.0": asking })],
+    ["emptied", makeMetadata("emptied", {})],
+  ]);
+  const shown = ["foo@1.0.0", "@s/foo@1.0.0(peer@1.0.0)"];
+  const hidden = [
+    ["private@1.0.0", "private"],
+    ["@s/private@1.0.0(peer@1.0.0)", "@s/private"],
+    ["foo@2.0.0", "foo"],
+    ["foo@1.0.0-rc.1", "foo"],
+    ["@s/foo@3.0.0(peer@1.0.0)", "@s/foo"],
+    ["emptied@1.0.0", "emptied"],
+  ] as const;
+
+  it("leave the target to its author, each named once, whatever else constrains it", () => {
+    for (let mask = 0; mask < 2 ** hidden.length; mask++) {
+      const selected = hidden.filter((_, index) => (mask & (1 << index)) !== 0);
+      const names = Array.from(new Set(selected.map(([, name]) => name)));
+      for (const others of [[], shown]) {
+        for (const direct of [
+          NO_DIRECT,
+          makeWorkspaceDirectDeps({ target: "^2.0.0" }),
+        ]) {
+          const lockfile = makeLockfile({
+            transitive: {
+              target: [...others, ...selected.map(([parent]) => parent)].map(
+                (parent) => ({ parent, resolved: "2.0.0" }),
+              ),
+            },
+          });
+          for (const key of ["target", "target@<3.0.0"]) {
+            const { status, value } = evaluateOverride(
+              PKG_OVERRIDE(key, ">=2.0.0"),
+              lockfile,
+              direct,
+              registry,
+            );
+            expect(status).toBe(names.length === 0 ? "prune" : "skip");
+            if (names.length > 0) {
+              expect(value).toBe(
+                `(constrained by ${names.join(", ")}, range unknown)`,
+              );
+            }
+          }
+        }
+      }
+    }
+  });
+});
+
 describe("parents that take the target as a peer of any version", () => {
   it("are judged by that, whether or not the registry has them", () => {
     const registry = new Map<string, PackageMetadata | null>([
       ["target", makeMetadata("target", { "1.0.0": {}, "2.0.0": {} })],
       ["foo", makeMetadata("foo", { "1.0.0": {} })],
     ]);
-    for (const version of ["1.0.0", ...SOURCES]) {
+    for (const version of ["1.0.0", "9.9.9", ...SOURCES]) {
       for (const [spec, status] of [
         [">=1.0.0", "prune"],
         [">=2.0.0", "prune"],
@@ -442,7 +498,7 @@ describe("gatherSpecsForTarget", () => {
     }
   });
 
-  it("ignores unavailable parent constraints without losing usable direct or parent constraints", () => {
+  it("reads no constraint from a parent without its metadata, and still reads the others", () => {
     const unusable = [
       "broken",
       "missing@1.0.0",
@@ -1223,7 +1279,7 @@ describe("auditEntry", () => {
       [foo, parentAsking("^2.0.0"), "prune"],
       [foo, parentAsking("^1.0.0"), "keep"],
       [foo, parentAsking("next"), "skip"],
-      [foo, { kind: "missing" }, "prune"],
+      [foo, { kind: "missing" }, "skip"],
       [foo, failure, "error"],
       [failure, parentAsking("^2.0.0"), "error"],
       [{ kind: "missing" }, parentAsking("^2.0.0"), "error"],
