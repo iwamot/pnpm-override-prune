@@ -164,9 +164,13 @@ export function buildWorkspaceDirectDeps(
   return map;
 }
 
-export function parseWorkspaceYaml(content: string): unknown {
+/** The "failsafe" schema of YAML reads every plain value as a text. */
+export function parseWorkspaceYaml(
+  content: string,
+  schema: "core" | "failsafe" = "core",
+): unknown {
   try {
-    return parseYaml(content);
+    return parseYaml(content, { schema });
   } catch (e) {
     throw new MalformedManifestError(
       e instanceof Error ? e.message : "yaml parse error",
@@ -219,7 +223,9 @@ export function parseWorkspaceOverrides(
   content: string,
   source: WorkspaceFilename,
 ): readonly Override[] {
-  const parsed = parseWorkspaceYaml(content);
+  // pnpm 12 takes a key or a value as it is written: 1.10 without quotes is
+  // the range "1.10", where YAML has the number 1.1.
+  const parsed = parseWorkspaceYaml(content, "failsafe");
   let overrides: unknown = parsed;
   for (const key of workspaceOverridesPath(parsed)) {
     overrides = isObject(overrides) ? overrides[key] : undefined;
@@ -242,7 +248,7 @@ export function sharedAnchors(
   content: string,
   path: readonly string[],
 ): ReadonlyMap<string, string> {
-  const doc = parseDocument(content);
+  const doc = parseDocument(content, { schema: "failsafe" });
   const shared = new Map<string, string>();
   let map: unknown = doc.contents;
   let through: string | null = null;

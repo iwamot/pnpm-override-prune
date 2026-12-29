@@ -146,11 +146,7 @@ describe("parseWorkspaceOverrides", () => {
         ["packages", ["apps/*"]],
         [
           "overrides",
-          {
-            invalidNumber: 42,
-            invalidObject: { nested: true },
-            ...Object.fromEntries(selected),
-          },
+          { invalidList: ["1.0.0"], ...Object.fromEntries(selected) },
         ],
         ["catalog", { "catalog-only": "^99.0.0" }],
         ["custom", { overrides: { "custom-only": ">=99.0.0" } }],
@@ -169,6 +165,43 @@ describe("parseWorkspaceOverrides", () => {
             expect(parseWorkspaceOverrides(content, source)).toEqual(expected);
           }
         }
+      }
+    }
+  });
+
+  it("takes a key or a value without quotes as it is written", () => {
+    // Every one is something other than a text in YAML 1.2 or 1.1.
+    const scalars = [
+      ...["0", "7", "07", "+7", "-7", "0o7", "0x7", "7_0"],
+      ...["7.0", "1.10", ".5", "5.", "1e1", "1.0E+2", ".inf", ".nan"],
+      ...["true", "True", "false", "no", "null", "~", "2024-01-01"],
+    ];
+    const source = "pnpm-workspace.yaml";
+    for (const scalar of scalars) {
+      for (const key of ["foo", "7", "1.10"]) {
+        for (const content of [
+          `overrides:\n  ${key}: ${scalar}\n`,
+          `overrides:\n  ${key}:   ${scalar} # why\n`,
+          `overrides: { ${key}: ${scalar} }\n`,
+          `overrides:\n  rules:\n    ${key}: ${scalar}\n`,
+          `overrides:\n  ${key}: "${scalar}"\n`,
+        ]) {
+          expect(parseWorkspaceOverrides(content, source)).toEqual([
+            { key, spec: scalar, source },
+          ]);
+        }
+        expect(
+          parseWorkspaceOverrides(
+            `x: &v ${scalar}\noverrides:\n  ${key}: *v\n`,
+            source,
+          ),
+        ).toEqual([{ key, spec: scalar, source }]);
+        expect(
+          parseWorkspaceOverrides(
+            `overrides:\n  ${key}: &v ${scalar}\nx: *v\n`,
+            source,
+          ),
+        ).toEqual([{ key, spec: scalar, source, anchor: "v" }]);
       }
     }
   });

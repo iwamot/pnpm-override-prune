@@ -15,7 +15,11 @@ export function removeKeys(
   path: readonly string[],
   keys: ReadonlySet<string>,
 ): string {
-  const doc = parseDocument(content, { uniqueKeys: false });
+  // Keys are compared as they are written, so 1.10 is not the number 1.1.
+  const doc = parseDocument(content, {
+    schema: "failsafe",
+    uniqueKeys: false,
+  });
   const map = doc.getIn(path, true);
   if (!isMap(map)) {
     return content;
