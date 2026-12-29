@@ -156,14 +156,17 @@ describe("override key structure", () => {
   it("round-trips flat keys and distinguishes nested keys from range comparators", () => {
     expect(parseKey("")).toEqual({ name: "", selectorRaw: null });
     expect(isNestedKey("")).toBe(false);
-    const names = ["foo", "with-dash", "@scope/pkg"];
+    const names = ["foo", "with-dash", "@scope/pkg", "7zip-bin", "@7/2"];
     const selectors = [
       null,
+      "*",
       "^1.0.0",
       ">=4.0.0 <=4.17.22",
       "> 4.0.0",
       "1.0.0",
       ">=1.0.0 || > 2.0.0",
+      "<1.0.0||>2.0.0",
+      ">v2.0.0",
       ...Array.from({ length: 10 }, (_, major) => `>${major}.0.0`),
     ];
     for (const name of names) {
@@ -171,8 +174,14 @@ describe("override key structure", () => {
         const key = selectorRaw === null ? name : `${name}@${selectorRaw}`;
         expect(parseKey(key)).toEqual({ name, selectorRaw });
         expect(isNestedKey(key)).toBe(false);
+        const children = names.flatMap((child) => [
+          child,
+          ` ${child}`,
+          `${child}@>=5.0.0`,
+          `${child}@<1.0.0||>5.0.0`,
+        ]);
         // Nothing after the last ">" is a malformed nested key, not a flat one.
-        for (const child of [...names, ""]) {
+        for (const child of [...children, ""]) {
           expect(isNestedKey(`${key}>${child}`)).toBe(true);
         }
       }
