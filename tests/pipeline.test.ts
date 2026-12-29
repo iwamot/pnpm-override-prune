@@ -6,12 +6,14 @@ import type {
   WorkspaceDirectDeps,
 } from "../src/manifest.ts";
 import {
+  auditEntry,
   collectNeededRegistryPackages,
   collectPackagesForOverride,
   evaluateOverride,
   type FetchOutcome,
   gatherSpecsForTarget,
   leaveShared,
+  needsFull,
   packagesForTarget,
   protocolOf,
   registryDataOf,
@@ -20,7 +22,10 @@ import {
   targetsOf,
 } from "../src/pipeline.ts";
 import type { PackageMetadata, PackageVersionMeta } from "../src/registry.ts";
-import { createReleasePolicy } from "../src/release-age.ts";
+import {
+  createReleasePolicy,
+  DEFAULT_RELEASE_AGE_SETTINGS,
+} from "../src/release-age.ts";
 
 function makeLockfile(args: {
   transitive?: Record<string, readonly { parent: string; resolved: string }[]>;
@@ -915,6 +920,97 @@ describe("evaluateOverride with a release-age policy", () => {
               policy,
             ),
           ).toEqual({ status, value });
+        }
+      }
+    }
+  });
+});
+
+describe("needsFull", () => {
+  // The README: publish dates come from the full packument, fetched only for
+  // override targets the registry changed since the cutoff.
+  it("holds for an override target alone, found, changed since the cutoff, and under the policy", () => {
+    const now = new Date("2026-09-22T12:00:00Z");
+    const recent = new Date("2026-09-22T11:00:00Z");
+    const old = new Date("2026-09-01T00:00:00Z");
+    for (const name of ["foo", "@s/foo"]) {
+      for (const targets of [[], ["other"], [name], ["other", name]]) {
+        for (const minimumReleaseAge of [0, 1440]) {
+          for (const excluded of [[], [name], ["other"]]) {
+            const policy = createReleasePolicy(
+              { minimumReleaseAge, minimumReleaseAgeExclude: excluded },
+              now,
+            );
+            const asks = (outcome: FetchOutcome) =>
+              needsFull(outcome, name, new Set(targets), policy);
+            const found = (modified: Date | null): FetchOutcome => ({
+              kind: "found",
+              metadata: { ...makeMetadata(name, { "1.0.0": {} }), modified },
+            });
+            const applies =
+              targets.includes(name) &&
+              minimumReleaseAge > 0 &&
+              !excluded.includes(name);
+            expect(asks(found(recent))).toBe(applies);
+            // A registry that does not say when may have changed it since.
+            expect(asks(found(null))).toBe(applies);
+            expect(asks(found(old))).toBe(false);
+            expect(asks({ kind: "missing" })).toBe(false);
+            expect(asks({ kind: "failed", message: "HTTP 500" })).toBe(false);
+          }
+        }
+      }
+    }
+  });
+});
+
+describe("auditEntry", () => {
+  it("gives the entry its verdict: an error for a failed fetch, and no pruning of what is shared", () => {
+    const policy = createReleasePolicy(
+      DEFAULT_RELEASE_AGE_SETTINGS,
+      new Date(),
+    );
+    const lockfile = makeLockfile({
+      transitive: { foo: [{ parent: "parent@1.0.0", resolved: "2.0.0" }] },
+    });
+    const foo: FetchOutcome = {
+      kind: "found",
+      metadata: makeMetadata("foo", { "1.0.0": {}, "2.0.0": {} }),
+    };
+    const parentAsking = (spec: string): FetchOutcome => ({
+      kind: "found",
+      metadata: makeMetadata("parent", { "1.0.0": { foo: spec } }),
+    });
+    const failure: FetchOutcome = { kind: "failed", message: "HTTP 500" };
+    const cases = [
+      [foo, parentAsking("^2.0.0"), "prune"],
+      [foo, parentAsking("^1.0.0"), "keep"],
+      [foo, parentAsking("next"), "skip"],
+      [foo, { kind: "missing" }, "prune"],
+      [foo, failure, "error"],
+      [failure, parentAsking("^2.0.0"), "error"],
+      [{ kind: "missing" }, parentAsking("^2.0.0"), "error"],
+    ] as const;
+    for (const anchor of [undefined, "v"]) {
+      const pinned = PKG_OVERRIDE("foo", ">=2.0.0");
+      const override = anchor === undefined ? pinned : { ...pinned, anchor };
+      for (const [target, parent, status] of cases) {
+        const outcomes = [
+          ["foo", target],
+          ["parent", parent],
+        ] as const;
+        for (const ordered of [outcomes, outcomes.toReversed()]) {
+          const entry = auditEntry(
+            override,
+            lockfile,
+            NO_DIRECT,
+            ordered,
+            policy,
+          );
+          expect(entry.override).toBe(override);
+          expect(entry.result.status).toBe(
+            status === "prune" && anchor !== undefined ? "skip" : status,
+          );
         }
       }
     }

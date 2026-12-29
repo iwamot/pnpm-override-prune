@@ -58,10 +58,13 @@ export function formatSectionHeader(
   source: OverrideSource,
   count: number,
 ): string {
-  const word = count === 1 ? "entry" : "entries";
   const note = SOURCE_NOTES[source];
-  const header = `=== ${source} (${count} ${word}) ===\n`;
+  const header = `=== ${source} (${count} ${entryWord(count)}) ===\n`;
   return note === null ? header : `${header}Note: ${note}\n`;
+}
+
+export function formatIgnoredCredential(key: string): string {
+  return `warning: ignored ${key} in the project's .npmrc, where environment variables are not expanded; set it in the user's .npmrc\n`;
 }
 
 export function formatLine(entry: AuditEntry, width: number): string {
@@ -73,6 +76,7 @@ export function formatLine(entry: AuditEntry, width: number): string {
 export interface SummaryOptions {
   readonly prunableCount: number;
   readonly errorCount: number;
+  /** Whether entries were pruned; false when none was prunable. */
   readonly fixed: boolean;
 }
 
@@ -96,7 +100,7 @@ export function entryWord(count: number): string {
 
 export function formatSummary(opts: SummaryOptions): string {
   const lines: string[] = [];
-  if (opts.fixed && opts.prunableCount > 0) {
+  if (opts.fixed) {
     lines.push(
       `Pruned ${opts.prunableCount} ${entryWord(opts.prunableCount)}.`,
     );

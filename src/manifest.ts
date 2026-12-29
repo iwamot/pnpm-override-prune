@@ -105,18 +105,21 @@ export function collectOverridesFromMap(
   return result;
 }
 
-export function parsePackageJsonOverrides(
-  content: string,
-): readonly Override[] {
-  let parsed: unknown;
+export function parseManifestJson(content: string): unknown {
   try {
-    parsed = JSON.parse(content);
+    return JSON.parse(content);
   } catch (e) {
     throw new MalformedManifestError(
       e instanceof Error ? e.message : "json parse error",
       { cause: e },
     );
   }
+}
+
+export function parsePackageJsonOverrides(
+  content: string,
+): readonly Override[] {
+  const parsed = parseManifestJson(content);
   if (!isObject(parsed)) {
     return [];
   }
@@ -135,15 +138,7 @@ export function buildWorkspaceDirectDeps(
 ): WorkspaceDirectDeps {
   const map = new Map<string, DirectDep[]>();
   for (const [importerKey, content] of importerContents) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(content);
-    } catch (e) {
-      throw new MalformedManifestError(
-        e instanceof Error ? e.message : "json parse error",
-        { cause: e },
-      );
-    }
+    const parsed = parseManifestJson(content);
     if (!isObject(parsed)) {
       continue;
     }
