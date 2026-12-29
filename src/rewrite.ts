@@ -1,20 +1,11 @@
-import { isMap, parseDocument } from "yaml";
-import { isObject } from "./is-object.ts";
 import {
   PACKAGE_JSON_CONTAINERS,
   type PackageJsonContainer,
-  packageJsonMappingAt,
+  parseWorkspaceYaml,
   workspaceOverridesPath,
 } from "./manifest.ts";
 import type { AuditEntry } from "./pipeline.ts";
-
-export function detectJsonIndent(content: string): string | number {
-  const match = content.match(/^([\t ]+)/m);
-  if (match !== null) {
-    return match[1] ?? 2;
-  }
-  return 2;
-}
+import { removeKeys } from "./splice.ts";
 
 export type PackageJsonRemoval = ReadonlyMap<
   PackageJsonContainer,
@@ -25,55 +16,22 @@ export function removeFromPackageJson(
   content: string,
   removal: PackageJsonRemoval,
 ): string {
-  if ([...removal.values()].every((keys) => keys.length === 0)) {
-    return content;
-  }
-  const parsed: unknown = JSON.parse(content);
-  if (!isObject(parsed)) {
-    return content;
-  }
-  let modified = false;
+  let removed = content;
   for (const [container, keys] of removal) {
-    if (keys.length === 0) {
-      continue;
-    }
     const path = PACKAGE_JSON_CONTAINERS.get(container);
-    if (path === undefined) {
-      continue;
+    if (path !== undefined) {
+      removed = removeKeys(removed, path, new Set(keys));
     }
-    const mapping = packageJsonMappingAt(parsed, path);
-    if (mapping === null) {
-      continue;
-    }
-    for (const key of keys) {
-      delete mapping[key];
-    }
-    modified = true;
   }
-  if (!modified) {
-    return content;
-  }
-  const indent = detectJsonIndent(content);
-  const trailingNewline = content.endsWith("\n") ? "\n" : "";
-  return JSON.stringify(parsed, null, indent) + trailingNewline;
+  return removed;
 }
 
 export function removeFromWorkspaceYaml(
   content: string,
   keys: readonly string[],
 ): string {
-  if (keys.length === 0) {
-    return content;
-  }
-  const doc = parseDocument(content);
-  const overridesNode = doc.getIn(workspaceOverridesPath(doc.toJS()), true);
-  if (!isMap(overridesNode)) {
-    return content;
-  }
-  for (const key of keys) {
-    overridesNode.delete(key);
-  }
-  return doc.toString();
+  const path = workspaceOverridesPath(parseWorkspaceYaml(content));
+  return removeKeys(content, path, new Set(keys));
 }
 
 export interface ManifestContents {

@@ -1,4 +1,12 @@
-import { parse as parseYaml } from "yaml";
+import {
+  isAlias,
+  isMap,
+  isNode,
+  type Node,
+  parseDocument,
+  parse as parseYaml,
+  visit,
+} from "yaml";
 import { isObject } from "./is-object.ts";
 import {
   DEFAULT_RELEASE_AGE_SETTINGS,
@@ -31,6 +39,8 @@ export interface Override {
   readonly key: string;
   readonly spec: string;
   readonly source: OverrideSource;
+  /** The YAML anchor by which the file uses the entry elsewhere too. */
+  readonly anchor?: string;
 }
 
 export type DirectDepType =
@@ -222,5 +232,58 @@ export function parseWorkspaceOverrides(
   if (!isObject(overrides)) {
     return [];
   }
-  return collectOverridesFromMap(overrides, source);
+  const anchors = sharedAnchors(content, workspaceOverridesPath(parsed));
+  return collectOverridesFromMap(overrides, source).map((override) => {
+    const anchor = anchors.get(override.key);
+    return anchor === undefined ? override : { ...override, anchor };
+  });
+}
+
+/**
+ * The keys of the mapping at a path that cannot go without changing another
+ * part of the file, each with the anchor that ties them.
+ */
+export function sharedAnchors(
+  content: string,
+  path: readonly string[],
+): ReadonlyMap<string, string> {
+  const doc = parseDocument(content);
+  const shared = new Map<string, string>();
+  let map: unknown = doc.contents;
+  let through: string | null = null;
+  for (const key of path) {
+    map = isMap(map) ? map.get(key, true) : undefined;
+    if (isAlias(map)) {
+      through = map.source;
+      map = map.resolve(doc);
+    }
+  }
+  if (!isMap(map)) {
+    return shared;
+  }
+  for (const pair of map.items) {
+    const own = new Set<Node>();
+    for (const part of [pair.key, pair.value]) {
+      if (isNode(part)) {
+        visit(part, (_, node) => {
+          if (isNode(node)) {
+            own.add(node);
+          }
+        });
+      }
+    }
+    let anchor = through;
+    visit(doc, {
+      Alias(_, alias) {
+        const target = alias.resolve(doc);
+        if (!own.has(alias) && target !== undefined && own.has(target)) {
+          anchor = alias.source;
+        }
+      },
+    });
+    if (anchor !== null) {
+      shared.set(String(pair.key), anchor);
+    }
+  }
+  return shared;
 }

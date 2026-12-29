@@ -10,6 +10,7 @@ import {
   parseWorkspaceOverrides,
   parseWorkspaceReleaseAge,
   parseWorkspaceYaml,
+  sharedAnchors,
 } from "../src/manifest.ts";
 import { DEFAULT_RELEASE_AGE_SETTINGS } from "../src/release-age.ts";
 
@@ -211,6 +212,55 @@ describe("parseWorkspaceOverrides", () => {
         }
       }
     }
+  });
+});
+
+describe("sharedAnchors", () => {
+  it("names the anchor of each entry that another part of the file uses", () => {
+    const uses = [
+      { text: "", others: false },
+      { text: "z: *v\n", others: true },
+      { text: "z: [1, { deep: *v }]\n", others: true },
+      // The same name given again is another value.
+      { text: "z: &v 2\ny: *v\n", others: false },
+    ];
+    for (const { text, others } of uses) {
+      for (const path of [["overrides"], ["overrides", "rules"]]) {
+        const read = (entries: readonly string[]) => {
+          const indent = "  ".repeat(path.length);
+          const keys = path.map((key, at) => `${"  ".repeat(at)}${key}:\n`);
+          const lines = entries.map((entry) => `${indent}${entry}\n`);
+          const content = keys.join("") + lines.join("") + text;
+          return Object.fromEntries(sharedAnchors(content, path));
+        };
+        const own = others ? { a: "v" } : {};
+        expect(read(["a: &v 1", "b: 2"])).toEqual(own);
+        expect(read(["&v a: 1", "b: 2"])).toEqual(own);
+        expect(read(["a: { b: &v 1, c: *v }", "b: 2"])).toEqual(own);
+        expect(read(["a: &v 1", "b: *v"])).toEqual({ a: "v" });
+      }
+    }
+  });
+
+  it("names the anchor of the whole mapping for every entry of one used from elsewhere", () => {
+    const content = "x: &all\n  a: 1\n  b: 2\noverrides: *all\n";
+    expect(Object.fromEntries(sharedAnchors(content, ["overrides"]))).toEqual({
+      a: "all",
+      b: "all",
+    });
+    for (const odd of ["", "overrides:\n", "overrides: []\n", "3"]) {
+      expect(sharedAnchors(odd, ["overrides"]).size).toBe(0);
+    }
+  });
+
+  it("goes with the override it holds", () => {
+    const source = "pnpm-workspace.yaml";
+    expect(
+      parseWorkspaceOverrides("overrides:\n  a: &v '1'\n  b: *v\n", source),
+    ).toEqual([
+      { key: "a", spec: "1", source, anchor: "v" },
+      { key: "b", spec: "1", source },
+    ]);
   });
 });
 
