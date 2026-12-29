@@ -39,12 +39,13 @@ export interface RegistryConfigInput {
 
 /**
  * npm reads `npm_config_<key>` case-insensitively, so `NPM_CONFIG_REGISTRY`
- * and `npm_config_registry` are the same setting.
+ * and `npm_config_registry` are the same setting. One that is set to nothing
+ * is not a setting.
  */
 export function envConfig(env: Env, key: string): string | undefined {
   const wanted = `npm_config_${key}`;
   for (const [name, value] of Object.entries(env)) {
-    if (name.toLowerCase() === wanted) {
+    if (name.toLowerCase() === wanted && value) {
       return value;
     }
   }
@@ -53,27 +54,37 @@ export function envConfig(env: Env, key: string): string | undefined {
 
 export function userNpmrcPath(env: Env, homeDir: string): string {
   const configured = envConfig(env, "userconfig");
-  if (configured !== undefined && configured !== "") {
+  if (configured !== undefined) {
     return configured;
   }
   return join(homeDir, ".npmrc");
 }
 
-const ENV_EXPRESSION = /(\\*)\$\{([^${}]+)\}/g;
+const ENV_EXPRESSION = /(\\*)\$\{([^${}]+?)(?:(:?-)([^${}]*))?\}/g;
 
 /**
- * Expands `${VAR}` the way npm does: an odd number of preceding backslashes
- * escapes the expression, and a variable that isn't set is a configuration
- * error rather than an empty string.
+ * Expands `${VAR}` the way pnpm does: an odd number of preceding backslashes
+ * escapes the expression, and `${VAR-default}` and `${VAR:-default}` give what
+ * stands in for a variable that isn't set, the second also for an empty one.
+ * Without a default, a variable that isn't set is a configuration error rather
+ * than an empty string.
  */
 export function expandEnv(value: string, env: Env, line: string): string {
   return value.replace(
     ENV_EXPRESSION,
-    (match, backslashes: string, name: string) => {
+    (
+      match,
+      backslashes: string,
+      name: string,
+      operator: string | undefined,
+      fallback: string | undefined,
+    ) => {
       if (backslashes.length % 2 === 1) {
         return match.slice(1);
       }
-      const replacement = env[name];
+      const current = env[name];
+      const unset = operator === ":-" ? !current : current === undefined;
+      const replacement = unset ? fallback : current;
       if (replacement === undefined) {
         throw new NpmrcConfigError(
           `failed to replace env in config: ${line.trim()}`,
@@ -96,6 +107,16 @@ export function unquote(value: string): string {
 }
 
 /**
+ * Reads the text on one side of `=`: what the quotes around it hold, or else
+ * what comes before a comment. Only a comment with a space before it counts.
+ * pnpm 12 takes any other `#` or `;` as part of the value.
+ */
+export function iniText(text: string): string {
+  const inner = unquote(text);
+  return inner === text ? text.replace(/\s+[;#].*$/, "") : inner;
+}
+
+/**
  * Minimal ini reader for `.npmrc`: `key=value` lines, `#` / `;` comments,
  * blank lines, and section headers (ignored, as npm does).
  */
@@ -115,8 +136,8 @@ export function parseNpmrc(text: string, env: Env): Map<string, string> {
     if (eq === -1) {
       continue;
     }
-    const key = trimmed.slice(0, eq).trim();
-    const value = unquote(trimmed.slice(eq + 1).trim());
+    const key = iniText(trimmed.slice(0, eq).trim());
+    const value = iniText(trimmed.slice(eq + 1).trim());
     entries.set(key, expandEnv(value, env, line));
   }
   return entries;
