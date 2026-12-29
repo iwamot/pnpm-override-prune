@@ -30,6 +30,8 @@ export function skipReasonToValue(reason: SkipReason): string {
   switch (reason) {
     case "nested-key":
       return "(nested key)";
+    case "unsupported-key":
+      return "(unsupported key)";
     case "unsupported-selector":
       return "(unsupported selector)";
     case "protocol-spec":

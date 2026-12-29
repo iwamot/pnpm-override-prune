@@ -108,8 +108,21 @@ export function hasProtocolPrefix(spec: string): boolean {
   return PROTOCOL_PREFIXES.some((prefix) => spec.startsWith(prefix));
 }
 
+/**
+ * Whether a key names one package. pnpm also takes keys that stand for a kind
+ * of dependency ("ms:prod") or for many packages ("minimat*", "**\/ms"), which
+ * no package is named by.
+ */
+export function isPackageName(name: string): boolean {
+  return /^(@[^@/:*\s]+\/)?[^@/:*\s]+$/.test(name);
+}
+
 export type SkipReason =
-  "nested-key" | "unsupported-selector" | "protocol-spec" | "unsupported-spec";
+  | "nested-key"
+  | "unsupported-key"
+  | "unsupported-selector"
+  | "protocol-spec"
+  | "unsupported-spec";
 
 export type Categorization =
   | {
@@ -125,6 +138,9 @@ export function categorize(key: string, spec: string): Categorization {
     return { kind: "skip", reason: "nested-key" };
   }
   const { name, selectorRaw } = parseKey(key);
+  if (!isPackageName(name)) {
+    return { kind: "skip", reason: "unsupported-key" };
+  }
   let selector: Range | null = null;
   if (selectorRaw !== null) {
     try {
