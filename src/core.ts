@@ -75,6 +75,15 @@ async function readFileIfExists(path: string): Promise<string | null> {
   }
 }
 
+async function writeManifest(path: string, content: string): Promise<void> {
+  try {
+    await writeFile(path, content);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(`cannot write ${path}: ${detail}`, { cause: error });
+  }
+}
+
 async function findFirstExisting<Filename extends string>(
   dir: string,
   filenames: readonly Filename[],
@@ -174,10 +183,10 @@ async function writePruned(
     entries,
   );
   if (pruned.packageJson !== null) {
-    await writeFile(packageJsonPath, pruned.packageJson);
+    await writeManifest(packageJsonPath, pruned.packageJson);
   }
   if (workspace !== null && pruned.workspace !== null) {
-    await writeFile(workspace.path, pruned.workspace);
+    await writeManifest(workspace.path, pruned.workspace);
   }
 }
 
@@ -246,7 +255,12 @@ export async function runAudit(
 
   const summary = summarize(entries, fix);
   if (summary.fixed) {
-    await writePruned(packageJsonPath, project, entries);
+    try {
+      await writePruned(packageJsonPath, project, entries);
+    } catch (e) {
+      emitError(e instanceof Error ? e.message : "write error");
+      return 2;
+    }
   }
   process.stdout.write(formatSummary(summary));
   return exitCodeFor(summary);
