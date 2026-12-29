@@ -6,6 +6,7 @@ import {
   MalformedManifestError,
   type OverrideSource,
   packageJsonMappingAt,
+  parseManifestJson,
   parsePackageJsonOverrides,
   parseWorkspaceOverrides,
   parseWorkspaceReleaseAge,
@@ -535,6 +536,38 @@ describe("collectOverridesFromMap", () => {
           source,
         })),
       );
+    }
+  });
+});
+
+describe("parseManifestJson", () => {
+  it("reads any JSON value back, and refuses what is not JSON, keeping why", () => {
+    for (const value of [null, true, 0, "a", [], {}, { a: { b: ["é"] } }]) {
+      for (const indent of [undefined, 2, "\t"]) {
+        const text = JSON.stringify(value, null, indent);
+        expect(parseManifestJson(text)).toEqual(value);
+        expect(parseManifestJson(`\r\n${text}\n`)).toEqual(value);
+      }
+    }
+    for (const text of [
+      "",
+      " ",
+      "{",
+      '{"a":1,}',
+      "{a: 1}",
+      "// a\n{}",
+      "{}{}",
+    ]) {
+      let caught: unknown;
+      try {
+        parseManifestJson(text);
+      } catch (error) {
+        caught = error;
+      }
+      if (!(caught instanceof MalformedManifestError)) {
+        throw new Error(`not refused: ${text}`);
+      }
+      expect(caught.cause).toBeInstanceOf(SyntaxError);
     }
   });
 });

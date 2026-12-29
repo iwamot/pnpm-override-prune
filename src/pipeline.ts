@@ -15,6 +15,7 @@ import type { Override, WorkspaceDirectDeps } from "./manifest.ts";
 import type { PackageMetadata } from "./registry.ts";
 import {
   admittedPool,
+  needsPublishTimes,
   publishedPool,
   type ReleasePolicy,
 } from "./release-age.ts";
@@ -69,6 +70,24 @@ export function registryDataOf(
     }
   }
   return data;
+}
+
+/**
+ * Whether a package, fetched in the abbreviated form, has to be fetched in full
+ * too. Override targets are the packages whose versions get dated by the
+ * release-age policy, so they alone may need it.
+ */
+export function needsFull(
+  outcome: FetchOutcome,
+  name: string,
+  targets: ReadonlySet<string>,
+  releasePolicy: ReleasePolicy,
+): boolean {
+  return (
+    outcome.kind === "found" &&
+    targets.has(name) &&
+    needsPublishTimes(outcome.metadata, releasePolicy, name)
+  );
 }
 
 export interface GatheredSpecs {
@@ -311,4 +330,22 @@ export function collectNeededRegistryPackages(
     }
   }
   return Array.from(needed);
+}
+
+/** `outcomes` holds one for each package collectPackagesForOverride names. */
+export function auditEntry(
+  override: Override,
+  lockfile: Lockfile,
+  workspaceDirectDeps: WorkspaceDirectDeps,
+  outcomes: Iterable<readonly [name: string, outcome: FetchOutcome]>,
+  releasePolicy: ReleasePolicy,
+): AuditEntry {
+  const result = evaluateOverride(
+    override,
+    lockfile,
+    workspaceDirectDeps,
+    registryDataOf(outcomes),
+    releasePolicy,
+  );
+  return { override, result: leaveShared(override, result) };
 }

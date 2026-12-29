@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import {
   entryWidth,
   exitCodeFor,
+  formatIgnoredCredential,
   formatLine,
   formatSectionHeader,
   formatSummary,
@@ -24,12 +25,11 @@ import {
 } from "./npmrc.ts";
 import {
   type AuditEntry,
+  auditEntry,
   collectNeededRegistryPackages,
   collectPackagesForOverride,
-  evaluateOverride,
   type FetchOutcome,
-  leaveShared,
-  registryDataOf,
+  needsFull,
   targetsOf,
 } from "./pipeline.ts";
 import { type ParsedProject, parseProject } from "./project.ts";
@@ -37,7 +37,7 @@ import {
   createNpmRegistryClient,
   type RegistryClient,
 } from "./registry-fetch.ts";
-import { needsPublishTimes, type ReleasePolicy } from "./release-age.ts";
+import type { ReleasePolicy } from "./release-age.ts";
 import { pruneManifests } from "./rewrite.ts";
 
 const WORKSPACE_FILENAMES: readonly WorkspaceFilename[] = [
@@ -148,10 +148,6 @@ function emitError(message: string): void {
   process.stderr.write(`error: ${message}\n`);
 }
 
-/**
- * Override targets are the packages whose versions get dated by the
- * release-age policy, so they alone may need the full packument.
- */
 async function fetchMetadata(
   client: RegistryClient,
   name: string,
@@ -159,14 +155,9 @@ async function fetchMetadata(
   releasePolicy: ReleasePolicy,
 ): Promise<FetchOutcome> {
   const outcome = await client.fetchPackage(name);
-  if (
-    outcome.kind === "found" &&
-    targets.has(name) &&
-    needsPublishTimes(outcome.metadata, releasePolicy, name)
-  ) {
-    return client.fetchPackage(name, "full");
-  }
-  return outcome;
+  return needsFull(outcome, name, targets, releasePolicy)
+    ? client.fetchPackage(name, "full")
+    : outcome;
 }
 
 async function writePruned(
@@ -205,9 +196,7 @@ export async function runAudit(
     project;
 
   for (const key of registryConfig.ignored) {
-    process.stderr.write(
-      `warning: ignored ${key} in the project's .npmrc, where environment variables are not expanded; set it in the user's .npmrc\n`,
-    );
+    process.stderr.write(formatIgnoredCredential(key));
   }
 
   // Pre-fire all registry fetches in parallel; the client caches each
@@ -242,17 +231,13 @@ export async function runAudit(
             ] as const,
         ),
       );
-      const result = leaveShared(
+      const entry = auditEntry(
         override,
-        evaluateOverride(
-          override,
-          lockfile,
-          directDeps,
-          registryDataOf(outcomes),
-          releasePolicy,
-        ),
+        lockfile,
+        directDeps,
+        outcomes,
+        releasePolicy,
       );
-      const entry: AuditEntry = { override, result };
       entries.push(entry);
       process.stdout.write(formatLine(entry, width));
     }

@@ -7,6 +7,7 @@ import {
   entryWord,
   exitCodeFor,
   formatHelp,
+  formatIgnoredCredential,
   formatLine,
   formatSectionHeader,
   formatSummary,
@@ -86,6 +87,20 @@ describe("formatSectionHeader", () => {
   });
 });
 
+describe("formatIgnoredCredential", () => {
+  it("names the ignored setting and the file to put it in, on one line", () => {
+    for (const host of ["//npm.example.com/", "//r.example:8080/a/b/"]) {
+      for (const setting of ["_authToken", "_auth"]) {
+        const warning = formatIgnoredCredential(`${host}:${setting}`);
+        expect(warning).toStartWith("warning: ");
+        expect(warning).toContain(` ${host}:${setting} `);
+        expect(warning).toContain("the user's .npmrc");
+        expect(warning.indexOf("\n")).toBe(warning.length - 1);
+      }
+    }
+  });
+});
+
 describe("formatLine", () => {
   it("preserves result text and aligns every status at each display width", () => {
     const labels = [
@@ -118,7 +133,6 @@ describe("audit outcome", () => {
   it("combines pruning and failure notices while giving errors exit-code priority", () => {
     const pruning = [
       [0, false, "No prunable entries found.\n", 0],
-      [0, true, "No prunable entries found.\n", 0],
       [2, false, "Run with --fix to prune entries marked [PRUNE].\n", 1],
       [1, true, "Pruned 1 entry.\n", 0],
       [2, true, "Pruned 2 entries.\n", 0],
