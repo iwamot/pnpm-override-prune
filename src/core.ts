@@ -107,9 +107,14 @@ async function readWorkspaceDirectDeps(
     importerPaths.map(async (importerKey) => {
       const path = join(lockfileDir, importerKey, "package.json");
       const content = await readFileIfExists(path);
-      if (content !== null) {
-        importerContents.set(importerKey, content);
+      // Judged without this package's ranges, an override it needs would look
+      // unused, and the lockfile has the override in their place.
+      if (content === null) {
+        throw new Error(
+          `file not found: ${path} (the lockfile lists ${importerKey})`,
+        );
       }
+      importerContents.set(importerKey, content);
     }),
   );
   return buildWorkspaceDirectDeps(importerContents);
