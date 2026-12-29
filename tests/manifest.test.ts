@@ -171,6 +171,29 @@ describe("parseWorkspaceOverrides", () => {
     }
   });
 
+  it("reads grouped overrides as the same ones ungrouped, and unused as a name without rules", () => {
+    const source = "pnpm-workspace.yaml";
+    const read = (overrides: unknown) =>
+      parseWorkspaceOverrides(stringify({ overrides }), source);
+    for (const rules of [
+      {},
+      { foo: "1.0.0" },
+      { unused: "2.0.0", rules: "3.0.0", "a>b": "4.0.0" },
+    ]) {
+      expect(read({ rules })).toEqual(read(rules));
+      expect(read({ unused: "ignore", rules })).toEqual(read(rules));
+      expect(read({ rules, unused: "warn" })).toEqual(read(rules));
+    }
+    for (const overrides of [
+      { unused: "1.0.0" },
+      { unused: "1.0.0", rules: "2.0.0" },
+    ]) {
+      expect(read(overrides).map(({ key, spec }) => [key, spec])).toEqual(
+        Object.entries(overrides),
+      );
+    }
+  });
+
   it("ignores absent or non-mapping overrides and non-mapping documents in either workspace", () => {
     const nonMappings = [null, [], ["array-entry"], 42, "oops", true];
     const documents = [

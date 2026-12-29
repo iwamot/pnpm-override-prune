@@ -4,6 +4,7 @@ import {
   PACKAGE_JSON_CONTAINERS,
   type PackageJsonContainer,
   packageJsonMappingAt,
+  workspaceOverridesPath,
 } from "./manifest.ts";
 import type { AuditEntry } from "./pipeline.ts";
 
@@ -65,7 +66,7 @@ export function removeFromWorkspaceYaml(
     return content;
   }
   const doc = parseDocument(content);
-  const overridesNode = doc.get("overrides", true);
+  const overridesNode = doc.getIn(workspaceOverridesPath(doc.toJS()), true);
   if (!isMap(overridesNode)) {
     return content;
   }
