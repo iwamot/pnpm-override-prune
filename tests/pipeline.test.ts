@@ -972,6 +972,7 @@ describe("skipReasonToValue", () => {
   it("says each reason in words of its own", () => {
     const reasons = [
       "nested-key",
+      "unsupported-key",
       "unsupported-selector",
       "protocol-spec",
       "unsupported-spec",

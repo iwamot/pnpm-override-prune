@@ -6,6 +6,7 @@ import {
   demandOf,
   hasProtocolPrefix,
   isNestedKey,
+  isPackageName,
   isResolvableSpec,
   isWithin,
   parseKey,
@@ -179,6 +180,31 @@ describe("override key structure", () => {
   });
 });
 
+describe("isPackageName", () => {
+  it("takes the name of one package, scoped or not, and nothing else", () => {
+    const parts = ["ms", "with-dash", "a.b", "a_b", "3d", "UPPER"];
+    for (const part of parts) {
+      for (const name of [part, ...parts.map((scope) => `@${scope}/${part}`)]) {
+        expect(isPackageName(name)).toBe(true);
+        for (const other of [
+          `${name}:prod`,
+          `${name}:peer`,
+          `${name}*`,
+          `**/${name}`,
+          `${name}/${part}`,
+          `${name}@`,
+          ` ${name}`,
+        ]) {
+          expect(isPackageName(other)).toBe(false);
+        }
+      }
+    }
+    for (const name of ["", "*", "@", "@/ms", "@scope/", "@scope"]) {
+      expect(isPackageName(name)).toBe(false);
+    }
+  });
+});
+
 describe("hasProtocolPrefix", () => {
   it("recognizes complete protocol prefixes independently of payload and rejects misplaced or incomplete prefixes", () => {
     const protocols = [
@@ -262,6 +288,10 @@ describe("categorize", () => {
       ["foo>bar", "nested-key"],
       ["foo>bar@1.0.0", "nested-key"],
       ["foo>bar@latest", "nested-key"],
+      ["foo:prod", "unsupported-key"],
+      ["foo:prod@1.0.0", "unsupported-key"],
+      ["foo*", "unsupported-key"],
+      ["@scope/*@^1.0.0", "unsupported-key"],
       ["foo@latest", "unsupported-selector"],
       ["foo@my-fork", "unsupported-selector"],
     ] as const;
