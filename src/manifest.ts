@@ -197,15 +197,28 @@ export function parseWorkspaceReleaseAge(content: string): ReleaseAgeSettings {
   };
 }
 
+/**
+ * The keys that lead to the overrides of a workspace file. pnpm 12.24 and
+ * later also take them grouped, under `rules` and next to a setting named
+ * `unused`; without `rules`, `unused` is a package name.
+ */
+export function workspaceOverridesPath(parsed: unknown): readonly string[] {
+  const isGrouped =
+    isObject(parsed) &&
+    isObject(parsed.overrides) &&
+    isObject(parsed.overrides.rules);
+  return isGrouped ? ["overrides", "rules"] : ["overrides"];
+}
+
 export function parseWorkspaceOverrides(
   content: string,
   source: WorkspaceFilename,
 ): readonly Override[] {
   const parsed = parseWorkspaceYaml(content);
-  if (!isObject(parsed)) {
-    return [];
+  let overrides: unknown = parsed;
+  for (const key of workspaceOverridesPath(parsed)) {
+    overrides = isObject(overrides) ? overrides[key] : undefined;
   }
-  const overrides = parsed.overrides;
   if (!isObject(overrides)) {
     return [];
   }

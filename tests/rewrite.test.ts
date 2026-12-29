@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { parse } from "yaml";
+import { parse, stringify } from "yaml";
 import type { OverrideSource, PackageJsonContainer } from "../src/manifest.ts";
 import {
   detectJsonIndent,
@@ -245,6 +245,28 @@ describe("removeFromWorkspaceYaml", () => {
           );
           expect(reordered).toEqual(expected);
         }
+      }
+    }
+  });
+
+  it("removes grouped overrides as it does the same ones ungrouped", () => {
+    const rules = { foo: ">=1.0.0", unused: "2.0.0", "@scope/pkg": "3.0.0" };
+    const names = Object.keys(rules);
+    for (const unused of ["warn", "ignore"]) {
+      for (let mask = 0; mask < 2 ** names.length; mask++) {
+        const keys = names.filter((_, index) => (mask & (1 << index)) !== 0);
+        const plain: { overrides: unknown } = parse(
+          removeFromWorkspaceYaml(stringify({ overrides: rules }), keys),
+        );
+        const grouped: unknown = parse(
+          removeFromWorkspaceYaml(
+            stringify({ overrides: { unused, rules } }),
+            keys,
+          ),
+        );
+        expect(grouped).toEqual({
+          overrides: { unused, rules: plain.overrides },
+        });
       }
     }
   });

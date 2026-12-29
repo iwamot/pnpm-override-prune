@@ -89,7 +89,7 @@ Versions younger than [`minimumReleaseAge`](https://pnpm.io/settings/dependency-
   - `package.json` &rarr; top-level `overrides` (npm-compatible form, also used by `aube audit --fix`)
   - `package.json` &rarr; `aube.overrides` (read by aube)
   - `package.json` &rarr; `resolutions` (Yarn-compatible form, read by pnpm 9/10 and aube)
-  - `pnpm-workspace.yaml` or `aube-workspace.yaml` &rarr; top-level `overrides:`
+  - `pnpm-workspace.yaml` or `aube-workspace.yaml` &rarr; top-level `overrides:` (or `overrides.rules`, the grouped form of pnpm 12.24 and later)
 - A location that some supported package managers skip gets a note under its section header: pnpm 11 and later read neither `pnpm.overrides` nor `resolutions`, and only aube reads top-level `overrides`, `aube.overrides` and `aube-workspace.yaml`. The entries there are still audited, since the managers that read the location apply them.
 - When a key appears in more than one of these locations, each is reported independently. Which one wins at install time depends on the package manager, but stale duplicates in the other locations are easy to overlook.
 - Any semver range (`>=1.2.3`, `^1.2.3`, `~1.2.3`, `>=1.2.3 <2.0.0`, ...), an exact version (`1.2.3`), and `latest` are checked. Other specifiers are skipped.
