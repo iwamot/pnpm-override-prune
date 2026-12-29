@@ -6,6 +6,7 @@ import {
   DEFAULT_REGISTRY,
   envConfig,
   expandEnv,
+  iniText,
   NpmrcConfigError,
   nerfDart,
   parseNpmrc,
@@ -43,7 +44,7 @@ describe("parseNpmrc", () => {
             const lines = [
               ...ignored,
               ...ordered.flatMap(([key, value]) => [
-                `${space}${key}${space}=${space}${quote}${value}${quote}${space}`,
+                `${space}${quote}${key}${quote}${space}=${space}${quote}${value}${quote}${space}`,
                 ...ignored,
               ]),
             ].map((line) => space + line + space);
@@ -223,7 +224,9 @@ describe("buildRegistryConfig", () => {
         ]),
       ]) {
         const build = () => buildRegistryConfig(input);
-        if (rejected.includes(url)) {
+        // An environment variable set to nothing is not a setting.
+        const unset = url === "" && Object.keys(input.env).length > 0;
+        if (rejected.includes(url) && !unset) {
           expect(build).toThrow(
             new NpmrcConfigError(`invalid registry url: ${url}`),
           );
@@ -386,7 +389,8 @@ describe("envConfig", () => {
     ]) {
       for (const value of ["", "https://r.example"]) {
         const env = { registry: "x", npm_config_registry_: "y", [name]: value };
-        expect(envConfig(env, "registry")).toBe(value);
+        // One set to nothing is not a setting.
+        expect(envConfig(env, "registry")).toBe(value || undefined);
         expect(envConfig(env, "userconfig")).toBeUndefined();
       }
     }
@@ -416,6 +420,29 @@ describe("expandEnv", () => {
     }
   });
 
+  it("falls back to the default of a variable without a value", () => {
+    for (const fallback of ["", "d", "a:-b", "x-y", "https://r.example/"]) {
+      for (const current of [undefined, "", "set"]) {
+        const env = { A: current };
+        for (const [before, after] of [
+          ["", ""],
+          ["x ", "/y"],
+        ]) {
+          const read = (operator: string) =>
+            expandEnv(
+              `${before}\${A${operator}${fallback}}${after}`,
+              env,
+              "line",
+            );
+          expect(read("-")).toBe(`${before}${current ?? fallback}${after}`);
+          expect(read(":-")).toBe(`${before}${current || fallback}${after}`);
+        }
+        const escaped = `\\\${A:-${fallback}}`;
+        expect(expandEnv(escaped, env, "line")).toBe(escaped.slice(1));
+      }
+    }
+  });
+
   it("leaves text without a reference alone, and names the line of an unset one", () => {
     for (const text of ["", "plain", "$A", `\${}`, "{A}", `\${A`]) {
       expect(expandEnv(text, {}, "line")).toBe(text);
@@ -439,6 +466,26 @@ describe("unquote", () => {
     }
     for (const text of ["", '"', "'", "a", `"a'`, `'a"`]) {
       expect(unquote(text)).toBe(text);
+    }
+  });
+});
+
+describe("iniText", () => {
+  it("reads the text before a comment, and quoted text as it is", () => {
+    const texts = ["", "a", "https://r.example/npm/", "a#b", "a;b", "a b"];
+    for (const text of texts) {
+      expect(iniText(text)).toBe(text);
+      for (const mark of [";", "#"]) {
+        for (const note of ["", "c", " c", ` c ${mark} d`, "c=d"]) {
+          for (const space of [" ", "\t", "  "]) {
+            const noted = `${text}${space}${mark}${note}`;
+            expect(iniText(noted)).toBe(text);
+            for (const quote of ['"', "'"]) {
+              expect(iniText(`${quote}${noted}${quote}`)).toBe(noted);
+            }
+          }
+        }
+      }
     }
   });
 });
