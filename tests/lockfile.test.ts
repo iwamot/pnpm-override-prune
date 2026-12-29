@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { stringify } from "yaml";
 import {
+  appendToMultiMap,
   extractImporterPaths,
   extractImporterVersions,
   extractMainDocument,
@@ -616,6 +617,31 @@ describe("extractTransitiveParents", () => {
         { "a@1.0.0": { dependencies: { x: value === "a" ? 1 : value } } },
       ]) {
         expect(extractTransitiveParents({ snapshots })).toEqual(new Map());
+      }
+    }
+  });
+});
+
+describe("appendToMultiMap", () => {
+  it("keeps every value under its key, in the order given", () => {
+    const keys = ["", "a", "@s/日本", "__proto__"];
+    for (const first of keys) {
+      for (const second of keys) {
+        for (const third of keys) {
+          const pairs = [first, second, third, first].map(
+            (key, index) => [key, index] as const,
+          );
+          const map = new Map<string, number[]>();
+          for (const [key, value] of pairs) {
+            appendToMultiMap(map, key, value);
+          }
+          for (const key of keys) {
+            expect(map.get(key) ?? []).toEqual(
+              pairs.filter(([own]) => own === key).map(([, value]) => value),
+            );
+          }
+          expect([...map.keys()]).toEqual([...new Set([first, second, third])]);
+        }
       }
     }
   });

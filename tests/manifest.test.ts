@@ -12,6 +12,7 @@ import {
   parseWorkspaceReleaseAge,
   parseWorkspaceYaml,
   sharedAnchors,
+  workspaceOverridesPath,
 } from "../src/manifest.ts";
 import { DEFAULT_RELEASE_AGE_SETTINGS } from "../src/release-age.ts";
 
@@ -646,6 +647,41 @@ describe("parseWorkspaceYaml", () => {
         throw new Error(`read ${JSON.stringify(text)}`);
       }
       expect(caught.cause).toBeInstanceOf(Error);
+    }
+  });
+});
+
+describe("workspaceOverridesPath", () => {
+  it("leads into rules only where rules is a mapping, whatever is next to it", () => {
+    const nonMappings = [undefined, null, "1.0.0", "", 1, true, [], ["a"]];
+    const mappings = [{}, { foo: "1.0.0" }, { rules: "1.0.0" }, { rules: {} }];
+    const siblings = [{}, { unused: "warn" }, { foo: "1.0.0", 日本: {} }];
+    const settings = [{}, { packages: ["a"] }, { rules: { foo: "1.0.0" } }];
+    for (const setting of settings) {
+      for (const sibling of siblings) {
+        for (const [values, path] of [
+          [mappings, ["overrides", "rules"]],
+          [nonMappings, ["overrides"]],
+        ] as const) {
+          for (const rules of values) {
+            const parsed = { ...setting, overrides: { ...sibling, rules } };
+            const before = structuredClone(parsed);
+            expect(workspaceOverridesPath(parsed)).toEqual(path);
+            expect(parsed).toEqual(before);
+          }
+        }
+        expect(
+          workspaceOverridesPath({ ...setting, overrides: sibling }),
+        ).toEqual(["overrides"]);
+      }
+      for (const overrides of nonMappings) {
+        expect(workspaceOverridesPath({ ...setting, overrides })).toEqual([
+          "overrides",
+        ]);
+      }
+    }
+    for (const parsed of nonMappings) {
+      expect(workspaceOverridesPath(parsed)).toEqual(["overrides"]);
     }
   });
 });

@@ -92,7 +92,11 @@ export function parseResolvedVersion(value: string): string {
   return peerStart === -1 ? value : value.slice(0, peerStart);
 }
 
-function appendToMultiMap<K, V>(map: Map<K, V[]>, key: K, value: V): void {
+export function appendToMultiMap<K, V>(
+  map: Map<K, V[]>,
+  key: K,
+  value: V,
+): void {
   const existing = map.get(key);
   if (existing === undefined) {
     map.set(key, [value]);
