@@ -207,6 +207,19 @@ export function evaluateOverride(
   );
 }
 
+/**
+ * An entry that the file uses elsewhere through a YAML anchor is left to its
+ * author: to remove it would change or break the other place.
+ */
+export function leaveShared(override: Override, result: Result): Result {
+  return result.status === "prune" && override.anchor !== undefined
+    ? {
+        status: "skip",
+        value: `${result.value}, but shared through the YAML anchor &${override.anchor}`,
+      }
+    : result;
+}
+
 export function packagesForTarget(
   target: string,
   lockfile: Lockfile,

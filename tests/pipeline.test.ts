@@ -11,6 +11,7 @@ import {
   evaluateOverride,
   type FetchOutcome,
   gatherSpecsForTarget,
+  leaveShared,
   packagesForTarget,
   protocolOf,
   registryDataOf,
@@ -1021,6 +1022,24 @@ describe("packagesForTarget", () => {
           .toSorted(),
       );
       expect(packagesForTarget("missing", lockfile)).toEqual(["missing"]);
+    }
+  });
+});
+
+describe("leaveShared", () => {
+  it("skips an entry that would be pruned while the file uses it elsewhere, and only that", () => {
+    const override = PKG_OVERRIDE("foo", ">=1.0.0");
+    for (const status of ["prune", "keep", "skip", "error"] as const) {
+      const result = { status, value: "(unused)" };
+      expect(leaveShared(override, result)).toEqual(result);
+      expect(leaveShared({ ...override, anchor: "v" }, result)).toEqual(
+        status === "prune"
+          ? {
+              status: "skip",
+              value: "(unused), but shared through the YAML anchor &v",
+            }
+          : result,
+      );
     }
   });
 });

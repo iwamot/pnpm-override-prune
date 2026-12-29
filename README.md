@@ -95,6 +95,7 @@ Versions younger than [`minimumReleaseAge`](https://pnpm.io/settings/dependency-
 - Any semver range (`>=1.2.3`, `^1.2.3`, `~1.2.3`, `>=1.2.3 <2.0.0`, ...), an exact version (`1.2.3`), and `latest` are checked. Other specifiers are skipped.
 - Versioned keys like `"glob-parent@<5.1.2": "^5.1.2"` (the form `pnpm audit --fix` typically emits) are evaluated. The selector is matched against each parent's requested spec via [`semver.intersects`](https://github.com/npm/node-semver#ranges-1) — the rule pnpm itself uses since [pnpm/pnpm#6904](https://github.com/pnpm/pnpm/pull/6904).
 - Lockfile must be `pnpm-lock.yaml` or `aube-lock.yaml` at `lockfileVersion: '9.0'` (pnpm 9+ / aube). Older formats are not supported in this release.
+- `--fix` takes out the pruned entries, with the comments right above them, and leaves the rest of the file as it is written. An entry that the workspace file uses elsewhere through a YAML anchor is reported as `[SKIP]` and left to you, since taking it out would change the other place too.
 
 ## Registry configuration
 

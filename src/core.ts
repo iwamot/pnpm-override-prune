@@ -28,6 +28,7 @@ import {
   collectPackagesForOverride,
   evaluateOverride,
   type FetchOutcome,
+  leaveShared,
   registryDataOf,
   targetsOf,
 } from "./pipeline.ts";
@@ -241,12 +242,15 @@ export async function runAudit(
             ] as const,
         ),
       );
-      const result = evaluateOverride(
+      const result = leaveShared(
         override,
-        lockfile,
-        directDeps,
-        registryDataOf(outcomes),
-        releasePolicy,
+        evaluateOverride(
+          override,
+          lockfile,
+          directDeps,
+          registryDataOf(outcomes),
+          releasePolicy,
+        ),
       );
       const entry: AuditEntry = { override, result };
       entries.push(entry);
