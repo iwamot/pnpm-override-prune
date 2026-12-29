@@ -7,7 +7,7 @@ import {
   expect,
   it,
 } from "bun:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -155,4 +155,117 @@ describe("CLI I/O", () => {
       expect(result.stderr).toBe("");
     },
   );
+});
+
+// Everything here is real: the bundled CLI, the files, and the npm registry.
+// The parents are pinned and none of these packages has changed what the
+// verdicts rest on since 2023. The CLI tries a request again by itself, so a
+// failure means either that registry.npmjs.org stayed out of reach (an [ERROR]
+// line in the output) or that the CLI no longer works against it.
+describe("CLI with the npm registry", () => {
+  it("prunes the override that is no longer needed and keeps the other", async () => {
+    await writeFile(
+      join(projectDir, "package.json"),
+      JSON.stringify({
+        dependencies: { mkdirp: "0.5.6", string_decoder: "1.1.1" },
+      }),
+    );
+    // mkdirp asks for minimist ^1.2.6, which resolves to 1.2.8 by itself.
+    // string_decoder asks for safe-buffer ~5.1.0, which stops at 5.1.2.
+    await writeFile(
+      join(projectDir, "pnpm-workspace.yaml"),
+      `# Settings of the app.
+packages:
+  - "."
+
+overrides:
+  # Prototype pollution in minimist.
+  minimist: ">=1.2.6"
+  # string_decoder still asks for ~5.1.0.
+  safe-buffer: ">=5.2.0" # drop with string_decoder
+
+# Wait a day for new versions.
+minimumReleaseAge: 1440
+`,
+    );
+    // What pnpm 12 writes for this project.
+    await writeFile(
+      join(projectDir, "pnpm-lock.yaml"),
+      `lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+overrides:
+  minimist: '>=1.2.6'
+  safe-buffer: '>=5.2.0'
+
+importers:
+
+  .:
+    dependencies:
+      mkdirp:
+        specifier: 0.5.6
+        version: 0.5.6
+      string_decoder:
+        specifier: 1.1.1
+        version: 1.1.1
+
+packages:
+
+  minimist@1.2.8:
+    resolution: {integrity: sha512-2yyAR8qBkN3YuheJanUpWC5U3bb5osDywNB8RzDVlDwDHbocAJveqqj1u8+SVD7jkWT4yvsHCpWqqWqAxb0zCA==}
+
+  mkdirp@0.5.6:
+    resolution: {integrity: sha512-FP+p8RB8OWpF3YZBCrP5gtADmtXApB5AMLn+vdyA+PyxCjrCs00mjyUozssO33cwDeT3wNGdLxJ5M//YqtHAJw==}
+    hasBin: true
+
+  safe-buffer@5.2.1:
+    resolution: {integrity: sha512-rp3So07KcdmmKbGvgaNxQSJr7bGVSVk5S9Eq1F+ppbRo70+YeaDxkw5Dd8NPN+GD6bjnYm2VuPuCXmpuYvmCXQ==}
+
+  string_decoder@1.1.1:
+    resolution: {integrity: sha512-n/ShnvDi6FHbbVfviro+WojiFzv+s8MPMHBczVePfUpDJLwoLT0ht1l4YwBCbi8pJAveEEdnkHyPyTP/mzRfwg==}
+
+snapshots:
+
+  minimist@1.2.8: {}
+
+  mkdirp@0.5.6:
+    dependencies:
+      minimist: 1.2.8
+
+  safe-buffer@5.2.1: {}
+
+  string_decoder@1.1.1:
+    dependencies:
+      safe-buffer: 5.2.1
+`,
+    );
+
+    const path = join(projectDir, "package.json");
+    expect(await runCli([path, "--fix"])).toEqual({
+      code: 0,
+      stdout: `=== pnpm-workspace.yaml (2 entries) ===
+[PRUNE] minimist >=1.2.6     1.2.8
+[KEEP]  safe-buffer >=5.2.0  5.1.2
+
+Pruned 1 entry.
+`,
+      stderr: "",
+    });
+    expect(
+      await readFile(join(projectDir, "pnpm-workspace.yaml"), "utf8"),
+    ).toBe(`# Settings of the app.
+packages:
+  - "."
+
+overrides:
+  # string_decoder still asks for ~5.1.0.
+  safe-buffer: ">=5.2.0" # drop with string_decoder
+
+# Wait a day for new versions.
+minimumReleaseAge: 1440
+`);
+  }, 60_000);
 });
