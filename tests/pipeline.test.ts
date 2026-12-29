@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import type { Lockfile } from "../src/lockfile.ts";
+import type { Lockfile, ParentRequirement } from "../src/lockfile.ts";
 import type {
   DirectDep,
   Override,
@@ -29,20 +29,21 @@ import {
 } from "../src/release-age.ts";
 
 function makeLockfile(args: {
-  transitive?: Record<string, readonly { parent: string; resolved: string }[]>;
+  transitive?: Record<
+    string,
+    readonly { parent: string; resolved: string; anyVersionPeer?: boolean }[]
+  >;
   installed?: Record<string, Record<string, string>>;
   importers?: readonly string[];
 }): Lockfile {
-  const transMap = new Map<
-    string,
-    { parentKey: string; resolvedVersion: string }[]
-  >();
+  const transMap = new Map<string, ParentRequirement[]>();
   for (const [target, parents] of Object.entries(args.transitive ?? {})) {
     transMap.set(
       target,
       parents.map((p) => ({
         parentKey: p.parent,
         resolvedVersion: p.resolved,
+        isAnyVersionPeer: p.anyVersionPeer ?? false,
       })),
     );
   }
@@ -197,7 +198,7 @@ describe("parents that are not from the registry", () => {
                 ),
               ).toEqual({
                 status: "skip",
-                value: "(constrained by foo, @s/bar, not from the registry)",
+                value: "(constrained by foo, @s/bar, range unknown)",
               });
             }
           }
@@ -227,6 +228,110 @@ describe("parents that are not from the registry", () => {
             PKG_OVERRIDE("target", ">=2.0.0"),
             lockfile,
             makeWorkspaceDirectDeps(direct),
+            registry,
+          ).status,
+        ).toBe(status);
+      }
+    }
+  });
+});
+
+describe("parents whose metadata does not list the target", () => {
+  // packageExtensions and .pnpmfile hooks add dependencies that the lockfile
+  // has and the registry does not.
+  it("leave the target to its author, each named once, whatever else constrains it", () => {
+    const listed: Record<string, Record<string, string>> = {
+      none: {},
+      other: { unrelated: "^1.0.0" },
+      "@s/similar": { "@s/target": "^1.0.0", "target-x": "^1.0.0" },
+    };
+    const registry = new Map<string, PackageMetadata | null>([
+      ["target", makeMetadata("target", { "2.0.0": {} })],
+      ["lists", makeMetadata("lists", { "1.0.0": { target: "^2.0.0" } })],
+      ...Object.entries(listed).map(
+        ([name, deps]) =>
+          [name, makeMetadata(name, { "1.0.0": deps, "2.0.0": deps })] as const,
+      ),
+    ]);
+    const names = Object.keys(listed);
+    for (let mask = 0; mask < 2 ** names.length; mask++) {
+      const extended = names.filter((_, index) => (mask & (1 << index)) !== 0);
+      for (const others of [[], ["lists@1.0.0"], ["unknown@1.0.0"]]) {
+        for (const direct of [
+          NO_DIRECT,
+          makeWorkspaceDirectDeps({ target: "^2.0.0" }),
+        ]) {
+          const parents = [
+            ...extended.map((name) => `${name}@1.0.0`),
+            ...others,
+            ...extended.map((name) => `${name}@2.0.0(peer@1.0.0)`),
+          ];
+          const lockfile = makeLockfile({
+            transitive: {
+              target: parents.map((parent) => ({ parent, resolved: "2.0.0" })),
+            },
+          });
+          const evaluated = evaluateOverride(
+            PKG_OVERRIDE("target", ">=2.0.0"),
+            lockfile,
+            direct,
+            registry,
+          );
+          expect(
+            gatherSpecsForTarget("target", lockfile, direct, registry)
+              .unreadableParents,
+          ).toEqual(extended);
+          expect(evaluated.status).toBe(
+            extended.length === 0 ? "prune" : "skip",
+          );
+          if (extended.length > 0) {
+            expect(evaluated.value).toBe(
+              `(constrained by ${extended.join(", ")}, range unknown)`,
+            );
+          }
+        }
+      }
+    }
+  });
+});
+
+describe("parents that take the target as a peer of any version", () => {
+  it("are judged by that, whether or not the registry has them", () => {
+    const registry = new Map<string, PackageMetadata | null>([
+      ["target", makeMetadata("target", { "1.0.0": {}, "2.0.0": {} })],
+      ["foo", makeMetadata("foo", { "1.0.0": {} })],
+    ]);
+    for (const version of ["1.0.0", ...SOURCES]) {
+      for (const [spec, status] of [
+        [">=1.0.0", "prune"],
+        [">=2.0.0", "prune"],
+        [">=3.0.0", "keep"],
+        // A later 3.0.0 would satisfy the peer and not the override.
+        [">=2.0.0 <3.0.0", "keep"],
+      ] as const) {
+        const lockfile = makeLockfile({
+          transitive: {
+            target: [
+              {
+                parent: `foo@${version}`,
+                resolved: "2.0.0",
+                anyVersionPeer: true,
+              },
+            ],
+          },
+        });
+        expect(
+          gatherSpecsForTarget("target", lockfile, NO_DIRECT, registry),
+        ).toEqual({
+          requirements: [{ spec: "*", installed: "2.0.0" }],
+          unresolvableSpecs: [],
+          unreadableParents: [],
+        });
+        expect(
+          evaluateOverride(
+            PKG_OVERRIDE("target", spec),
+            lockfile,
+            NO_DIRECT,
             registry,
           ).status,
         ).toBe(status);
@@ -343,7 +448,6 @@ describe("gatherSpecsForTarget", () => {
       "missing@1.0.0",
       "failed@1.0.0",
       "wrong-version@9.9.9",
-      "not-depending@1.0.0",
     ];
     const registry = new Map<string, PackageMetadata | null>([
       ["valid", makeMetadata("valid", { "1.0.0": { target: "^2.0.0" } })],
@@ -352,10 +456,6 @@ describe("gatherSpecsForTarget", () => {
       [
         "wrong-version",
         makeMetadata("wrong-version", { "1.0.0": { target: ">=99.0.0" } }),
-      ],
-      [
-        "not-depending",
-        makeMetadata("not-depending", { "1.0.0": { other: ">=99.0.0" } }),
       ],
     ]);
     for (let mask = 0; mask < 2 ** unusable.length; mask++) {
@@ -449,7 +549,6 @@ describe("evaluateOverride", () => {
   it("reports every relevant fetch failure before issuing a verdict and ignores unrelated failures", () => {
     const parents = ["parentA", "@scope/parentB"];
     const contexts = [
-      [null, NO_DIRECT, { status: "prune", value: "(unused)" }],
       ["^1.0.0", NO_DIRECT, { status: "prune", value: "1.2.0" }],
       [
         "^1.0.0",
@@ -478,7 +577,7 @@ describe("evaluateOverride", () => {
                 [
                   name,
                   makeMetadata(name, {
-                    "1.0.0": parentSpec === null ? {} : { foo: parentSpec },
+                    "1.0.0": { foo: parentSpec },
                   }),
                 ] as const,
             ),

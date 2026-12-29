@@ -24,8 +24,16 @@ export class MalformedLockfileError extends Error {
 }
 
 export interface ParentRequirement {
+  /** The parent's snapshot key, under its own name even if installed by alias. */
   readonly parentKey: string;
   readonly resolvedVersion: string;
+  /**
+   * Whether the lockfile has the dependency as a peer of any version ("*").
+   * pnpm writes so for an optional peer that the package names in
+   * `peerDependenciesMeta` alone. Other peer ranges there tell nothing, as pnpm
+   * replaces them by the override.
+   */
+  readonly isAnyVersionPeer: boolean;
 }
 
 export interface Lockfile {
@@ -60,11 +68,26 @@ export function parseSnapshotKey(key: string): SnapshotKey | null {
   if (version.length === 0) {
     return null;
   }
-  return { name, version };
+  // aube's "alias@npm:pkg@1.0.0", for an alias that another package is named by.
+  return version.startsWith("npm:")
+    ? parseSnapshotKey(version.slice("npm:".length))
+    : { name, version };
+}
+
+/**
+ * The snapshot key under the package's own name. pnpm always writes that one;
+ * aube names an `npm:` alias's key by the alias and notes the package in the
+ * `aliasOf` of its `packages` entry, given here.
+ */
+export function unaliasedKey(key: string, entry: unknown): string {
+  const parsed = parseSnapshotKey(key);
+  return parsed !== null && isObject(entry) && typeof entry.aliasOf === "string"
+    ? `${entry.aliasOf}@${parsed.version}`
+    : key;
 }
 
 export function parseResolvedVersion(value: string): string {
-  // Strip pnpm peer-dependency decorations from importer "version" fields.
+  // Strip pnpm peer-dependency decorations: "1.0.0(peer@2.0.0)" → "1.0.0"
   const peerStart = value.indexOf("(");
   return peerStart === -1 ? value : value.slice(0, peerStart);
 }
@@ -116,14 +139,19 @@ export function extractTransitiveParents(
   raw: Record<string, unknown>,
 ): ReadonlyMap<string, readonly ParentRequirement[]> {
   const map = new Map<string, ParentRequirement[]>();
+  const packages = isObject(raw.packages) ? raw.packages : {};
   const snapshots = raw.snapshots;
   if (!isObject(snapshots)) {
     return map;
   }
-  for (const [parentKey, snapshotValue] of Object.entries(snapshots)) {
+  for (const [snapshotKey, snapshotValue] of Object.entries(snapshots)) {
     if (!isObject(snapshotValue)) {
       continue;
     }
+    // The `packages` entry is shared by the snapshots with different peers.
+    const entry = packages[parseResolvedVersion(snapshotKey)];
+    const parentKey = unaliasedKey(snapshotKey, entry);
+    const peers = isObject(entry) ? entry.peerDependencies : undefined;
     for (const depField of ["dependencies", "optionalDependencies"] as const) {
       const deps = snapshotValue[depField];
       if (!isObject(deps)) {
@@ -136,6 +164,7 @@ export function extractTransitiveParents(
         appendToMultiMap(map, target, {
           parentKey,
           resolvedVersion: parseResolvedVersion(resolvedRaw),
+          isAnyVersionPeer: isObject(peers) && peers[target] === "*",
         });
       }
     }

@@ -8,6 +8,7 @@ import {
 } from "./analyze.ts";
 import {
   type Lockfile,
+  type ParentRequirement,
   parseSnapshotKey,
   type SnapshotKey,
 } from "./lockfile.ts";
@@ -102,7 +103,9 @@ export interface GatheredSpecs {
   readonly unresolvableSpecs: readonly string[];
   /**
    * Parents that constrain the target by a spec the tool cannot read, as the
-   * lockfile records only the version it was resolved to.
+   * lockfile records only the version it was resolved to. Besides parents from
+   * elsewhere than the registry, these are the ones whose registry metadata
+   * does not list the target: `packageExtensions` or a `.pnpmfile` added it.
    */
   readonly unreadableParents: readonly string[];
 }
@@ -134,6 +137,13 @@ export function gatherSpecsForTarget(
 ): GatheredSpecs {
   const all: Requirement[] = [];
   const unreadableParents = new Set<string>();
+  const addUnlisted = (name: string, parent: ParentRequirement) => {
+    if (parent.isAnyVersionPeer) {
+      all.push({ spec: "*", installed: parent.resolvedVersion });
+    } else {
+      unreadableParents.add(name);
+    }
+  };
   const direct = workspaceDirectDeps.get(target);
   if (direct !== undefined) {
     for (const dep of direct) {
@@ -150,7 +160,7 @@ export function gatherSpecsForTarget(
       }
       const source = parentSourceOf(parsed, lockfile.importerPaths);
       if (source === "unreadable") {
-        unreadableParents.add(parsed.name);
+        addUnlisted(parsed.name, parent);
       }
       if (source !== "registry") {
         continue;
@@ -165,6 +175,7 @@ export function gatherSpecsForTarget(
       }
       const spec = versionMeta.dependencies.get(target);
       if (spec === undefined) {
+        addUnlisted(parsed.name, parent);
         continue;
       }
       all.push({ spec, installed: parent.resolvedVersion });
@@ -237,7 +248,7 @@ export function evaluateOverride(
   if (unreadableParents.length > 0) {
     return {
       status: "skip",
-      value: `(constrained by ${unreadableParents.join(", ")}, not from the registry)`,
+      value: `(constrained by ${unreadableParents.join(", ")}, range unknown)`,
     };
   }
   if (all.length === 0) {
