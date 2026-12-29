@@ -104,8 +104,10 @@ export interface GatheredSpecs {
   /**
    * Parents that constrain the target by a spec the tool cannot read, as the
    * lockfile records only the version it was resolved to. Besides parents from
-   * elsewhere than the registry, these are the ones whose registry metadata
-   * does not list the target: `packageExtensions` or a `.pnpmfile` added it.
+   * elsewhere than the registry, these are the ones that the registry does not
+   * show, by name or by version (a private package looks so without access),
+   * and the ones whose metadata does not list the target:
+   * `packageExtensions` or a `.pnpmfile` added it.
    */
   readonly unreadableParents: readonly string[];
 }
@@ -165,15 +167,10 @@ export function gatherSpecsForTarget(
       if (source !== "registry") {
         continue;
       }
-      const meta = registryData.get(parsed.name);
-      if (meta === undefined || meta === null) {
-        continue;
-      }
-      const versionMeta = meta.versions.get(parsed.version);
-      if (versionMeta === undefined) {
-        continue;
-      }
-      const spec = versionMeta.dependencies.get(target);
+      const spec = registryData
+        .get(parsed.name)
+        ?.versions.get(parsed.version)
+        ?.dependencies.get(target);
       if (spec === undefined) {
         addUnlisted(parsed.name, parent);
         continue;
