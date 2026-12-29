@@ -15,7 +15,22 @@ import {
 describe("lockfile package identities", () => {
   it("recovers package identities regardless of peer decorations", () => {
     const names = ["pkg", "speech-rule-engine", "@scope/pkg"];
-    const versions = ["0.0.0", "1.2.3", "2.0.0-rc.1+build.7"];
+    // What pnpm and aube write after the name: a version for a package from
+    // the registry, else where the package comes from.
+    const versions = [
+      "0.0.0",
+      "1.2.3",
+      "2.0.0-rc.1+build.7",
+      "https://codeload.github.com/a/foo/tar.gz/68588c0",
+      "https://user@host.example/@s/foo/-/foo-1.0.0.tgz",
+      "git+ssh://git@github.com/a/foo.git#68588c0",
+      "git+https://host.example/a/foo.git#68588c0",
+      "file:packages/foo",
+      "file:../foo@1/foo-1.0.0.tgz",
+      "file:./foo",
+      "runtime:24.11.1",
+      "work:1.0.0",
+    ];
     const peerGroups = [
       [],
       ["peer@3.0.0"],
