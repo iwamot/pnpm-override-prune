@@ -38,6 +38,10 @@ export interface Lockfile {
 
 export interface SnapshotKey {
   readonly name: string;
+  /**
+   * A semver version for a package from the registry; for any other, where it
+   * comes from (`https://...`, `git+ssh://...`, `file:...`).
+   */
   readonly version: string;
 }
 
@@ -46,14 +50,14 @@ export function parseSnapshotKey(key: string): SnapshotKey | null {
   const peerStart = key.indexOf("(");
   const base = peerStart === -1 ? key : key.slice(0, peerStart);
 
-  // Scoped names start with "@", so use lastIndexOf to find the version separator.
-  const lastAt = base.lastIndexOf("@");
-  if (lastAt <= 0) {
+  // The first "@" after the one that starts a scope; a git URL has more.
+  const separator = base.indexOf("@", 1);
+  if (separator === -1) {
     return null;
   }
-  const name = base.slice(0, lastAt);
-  const version = base.slice(lastAt + 1);
-  if (name.length === 0 || version.length === 0) {
+  const name = base.slice(0, separator);
+  const version = base.slice(separator + 1);
+  if (version.length === 0) {
     return null;
   }
   return { name, version };

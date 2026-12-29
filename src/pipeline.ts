@@ -1,4 +1,4 @@
-import { intersects } from "semver";
+import { intersects, valid as validVersion } from "semver";
 import {
   categorize,
   classify,
@@ -6,7 +6,11 @@ import {
   type Result,
   type SkipReason,
 } from "./analyze.ts";
-import { type Lockfile, parseSnapshotKey } from "./lockfile.ts";
+import {
+  type Lockfile,
+  parseSnapshotKey,
+  type SnapshotKey,
+} from "./lockfile.ts";
 import type { Override, WorkspaceDirectDeps } from "./manifest.ts";
 import type { PackageMetadata } from "./registry.ts";
 import {
@@ -77,6 +81,30 @@ export interface GatheredSpecs {
    * natural resolution is unknowable.
    */
   readonly unresolvableSpecs: readonly string[];
+  /**
+   * Parents that constrain the target by a spec the tool cannot read, as the
+   * lockfile records only the version it was resolved to.
+   */
+  readonly unreadableParents: readonly string[];
+}
+
+/**
+ * Where a parent's specs can be read: in the registry's metadata, in the
+ * `package.json` of a workspace package (pnpm gives an injected one a snapshot
+ * of its own), or nowhere, for a parent from git, a tarball or a directory.
+ */
+export type ParentSource = "registry" | "workspace" | "unreadable";
+
+export function parentSourceOf(
+  parent: SnapshotKey,
+  importerPaths: readonly string[],
+): ParentSource {
+  if (validVersion(parent.version) !== null) {
+    return "registry";
+  }
+  return importerPaths.some((path) => parent.version === `file:${path}`)
+    ? "workspace"
+    : "unreadable";
 }
 
 export function gatherSpecsForTarget(
@@ -86,6 +114,7 @@ export function gatherSpecsForTarget(
   registryData: RegistryData,
 ): GatheredSpecs {
   const all: Requirement[] = [];
+  const unreadableParents = new Set<string>();
   const direct = workspaceDirectDeps.get(target);
   if (direct !== undefined) {
     for (const dep of direct) {
@@ -98,6 +127,13 @@ export function gatherSpecsForTarget(
     for (const parent of parents) {
       const parsed = parseSnapshotKey(parent.parentKey);
       if (parsed === null) {
+        continue;
+      }
+      const source = parentSourceOf(parsed, lockfile.importerPaths);
+      if (source === "unreadable") {
+        unreadableParents.add(parsed.name);
+      }
+      if (source !== "registry") {
         continue;
       }
       const meta = registryData.get(parsed.name);
@@ -120,6 +156,7 @@ export function gatherSpecsForTarget(
     unresolvableSpecs: all.flatMap(({ spec }) =>
       isResolvableSpec(spec) ? [] : [spec],
     ),
+    unreadableParents: Array.from(unreadableParents),
   };
 }
 
@@ -158,7 +195,11 @@ export function evaluateOverride(
   if (failed.length > 0) {
     return { status: "error", value: `(fetch failed: ${failed.join(", ")})` };
   }
-  const { requirements: all, unresolvableSpecs } = gatherSpecsForTarget(
+  const {
+    requirements: all,
+    unresolvableSpecs,
+    unreadableParents,
+  } = gatherSpecsForTarget(
     cat.name,
     lockfile,
     workspaceDirectDeps,
@@ -172,6 +213,12 @@ export function evaluateOverride(
     return {
       status: "skip",
       value: `(constrained by ${protocols.join(", ")} spec)`,
+    };
+  }
+  if (unreadableParents.length > 0) {
+    return {
+      status: "skip",
+      value: `(constrained by ${unreadableParents.join(", ")}, not from the registry)`,
     };
   }
   if (all.length === 0) {
@@ -220,6 +267,7 @@ export function leaveShared(override: Override, result: Result): Result {
     : result;
 }
 
+/** The target and its parents whose metadata the registry serves. */
 export function packagesForTarget(
   target: string,
   lockfile: Lockfile,
@@ -230,7 +278,10 @@ export function packagesForTarget(
   if (parents !== undefined) {
     for (const parent of parents) {
       const parsed = parseSnapshotKey(parent.parentKey);
-      if (parsed !== null) {
+      if (
+        parsed !== null &&
+        parentSourceOf(parsed, lockfile.importerPaths) === "registry"
+      ) {
         needed.add(parsed.name);
       }
     }

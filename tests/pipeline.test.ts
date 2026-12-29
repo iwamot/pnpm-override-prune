@@ -13,6 +13,7 @@ import {
   gatherSpecsForTarget,
   leaveShared,
   packagesForTarget,
+  parentSourceOf,
   protocolOf,
   registryDataOf,
   skipReasonToValue,
@@ -25,6 +26,7 @@ import { createReleasePolicy } from "../src/release-age.ts";
 function makeLockfile(args: {
   transitive?: Record<string, readonly { parent: string; resolved: string }[]>;
   installed?: Record<string, Record<string, string>>;
+  importers?: readonly string[];
 }): Lockfile {
   const transMap = new Map<
     string,
@@ -41,7 +43,7 @@ function makeLockfile(args: {
   }
   return {
     version: "9.0",
-    importerPaths: ["."],
+    importerPaths: args.importers ?? ["."],
     importerVersions: new Map(
       Object.entries(args.installed ?? {}).map(([path, versions]) => [
         path,
@@ -95,6 +97,137 @@ const PKG_OVERRIDE = (key: string, spec: string): Override => ({
   key,
   spec,
   source: "package.json:pnpm.overrides",
+});
+
+// What pnpm and aube write after a parent's name in a snapshot key when the
+// parent is not from the registry.
+const SOURCES = [
+  "https://codeload.github.com/a/foo/tar.gz/68588c0",
+  "https://user@host.example/foo-1.0.0.tgz",
+  "git+ssh://git@github.com/a/foo.git#68588c0",
+  "git+https://host.example/a/foo.git#68588c0",
+  "file:vendor/foo",
+  "file:vendor/foo-1.0.0.tgz",
+  "file:./vendor/foo",
+];
+const IMPORTERS = [".", "packages/a", "apps/b"];
+
+describe("parentSourceOf", () => {
+  it("reads a version from the registry, a workspace directory from the workspace, and nothing else", () => {
+    for (const name of ["foo", "@s/foo"]) {
+      for (const paths of [IMPORTERS, IMPORTERS.toReversed()]) {
+        for (const version of ["0.0.0", "1.2.3", "2.0.0-rc.1+build.7"]) {
+          expect(parentSourceOf({ name, version }, paths)).toBe("registry");
+        }
+        for (const path of paths) {
+          const version = `file:${path}`;
+          expect(parentSourceOf({ name, version }, paths)).toBe("workspace");
+          expect(parentSourceOf({ name, version }, [])).toBe("unreadable");
+        }
+        for (const version of [
+          ...SOURCES,
+          "file:packages",
+          "file:packages/a/vendor",
+        ]) {
+          expect(parentSourceOf({ name, version }, paths)).toBe("unreadable");
+        }
+      }
+    }
+  });
+});
+
+describe("parents that are not from the registry", () => {
+  // The registry has packages by the same names, which are other packages.
+  const registry = new Map<string, PackageMetadata | null>([
+    ["target", makeMetadata("target", { "1.0.0": {}, "2.0.0": {} })],
+    ["reg", makeMetadata("reg", { "1.0.0": { target: "^2.0.0" } })],
+    ["foo", makeMetadata("foo", { "1.0.0": { target: "^1.0.0" } })],
+    ["@s/bar", null],
+  ]);
+  const contexts = [
+    { registryParent: false, direct: NO_DIRECT, specs: [] },
+    {
+      registryParent: true,
+      direct: makeWorkspaceDirectDeps({ target: ">=2.0.0" }),
+      specs: [">=2.0.0", "^2.0.0"],
+    },
+  ];
+
+  it("leave the target to its author, each named once, whatever else constrains it", () => {
+    for (const first of SOURCES) {
+      for (const second of SOURCES) {
+        for (const peers of ["", "(peer@1.0.0)"]) {
+          for (const { registryParent, direct, specs } of contexts) {
+            const lockfile = makeLockfile({
+              importers: IMPORTERS,
+              transitive: {
+                target: [
+                  `foo@${first}${peers}`,
+                  `@s/bar@${second}${peers}`,
+                  `foo@${second}${peers}`,
+                  ...(registryParent ? ["reg@1.0.0"] : []),
+                ].map((parent) => ({ parent, resolved: "2.0.0" })),
+              },
+            });
+            const gathered = gatherSpecsForTarget(
+              "target",
+              lockfile,
+              direct,
+              registry,
+            );
+            expect(gathered.requirements.map(({ spec }) => spec)).toEqual(
+              specs,
+            );
+            expect(gathered.unreadableParents).toEqual(["foo", "@s/bar"]);
+            expect(packagesForTarget("target", lockfile)).toEqual(
+              registryParent ? ["target", "reg"] : ["target"],
+            );
+            for (const key of ["target", "target@<2.0.0"]) {
+              expect(
+                evaluateOverride(
+                  PKG_OVERRIDE(key, ">=2.0.0"),
+                  lockfile,
+                  direct,
+                  registry,
+                ),
+              ).toEqual({
+                status: "skip",
+                value: "(constrained by foo, @s/bar, not from the registry)",
+              });
+            }
+          }
+        }
+      }
+    }
+  });
+
+  it("do not stand in the way when they are workspace packages, whose own specs are read", () => {
+    for (const path of IMPORTERS) {
+      for (const [spec, status] of [
+        [null, "prune"],
+        ["^2.0.0", "prune"],
+        ["^1.0.0", "keep"],
+      ] as const) {
+        const lockfile = makeLockfile({
+          importers: IMPORTERS,
+          transitive: {
+            target: [
+              { parent: `foo@file:${path}(peer@1.0.0)`, resolved: "2.0.0" },
+            ],
+          },
+        });
+        const direct = spec === null ? {} : { target: spec };
+        expect(
+          evaluateOverride(
+            PKG_OVERRIDE("target", ">=2.0.0"),
+            lockfile,
+            makeWorkspaceDirectDeps(direct),
+            registry,
+          ).status,
+        ).toBe(status);
+      }
+    }
+  });
 });
 
 describe("gatherSpecsForTarget", () => {
@@ -184,10 +317,15 @@ describe("gatherSpecsForTarget", () => {
               unresolvableSpecs: all
                 .filter(({ resolvable }) => !resolvable)
                 .map(({ spec }) => spec),
+              unreadableParents: [],
             });
             expect(
               gatherSpecsForTarget("absent", lockfile, direct, registry),
-            ).toEqual({ requirements: [], unresolvableSpecs: [] });
+            ).toEqual({
+              requirements: [],
+              unresolvableSpecs: [],
+              unreadableParents: [],
+            });
           }
         }
       }

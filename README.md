@@ -114,6 +114,7 @@ Scoped registries (`@myorg:registry=https://npm.example.com/`) take precedence f
 
 - Skips values using non-semver protocols (`catalog:`, `workspace:`, `file:`, `link:`, `portal:`, `npm:`, `github:`, `git`-prefixed, `http:` / `https:`) and dist-tags other than `latest`.
 - Skips entries whose target is declared with such a value in any workspace `package.json` or by a parent package (e.g. `"lodash": "catalog:"`), reported as `[SKIP] (constrained by catalog: spec)`. That spec does constrain the target, but its range isn't visible to the tool, so no verdict is computed rather than treating the entry as unused.
+- Skips entries whose target is a dependency of a package installed from git, a tarball or a directory, reported as `[SKIP] (constrained by foo, not from the registry)`. The lockfile records which version such a package got, not the range it asked for.
 - Skips nested-key overrides like `"parent>child": "1.2.3"`, including npm's object form `"parent": { "child": "1.2.3" }` (reported as `parent>child`). Only flat `name &rarr; spec` mappings are evaluated.
 - Skips keys that name no one package: pnpm's kinds of dependency (`"ms:prod"`) and patterns (`"minimat*"`). What they override isn't worked out, so they are left for human review rather than reported as unused.
 - Skips versioned keys whose selector isn't a parseable semver range (e.g., `"foo@latest": ">=1.0.0"`). pnpm itself falls back to literal-string matching for such selectors, so they're rarely effective; verdict is left for human review.
