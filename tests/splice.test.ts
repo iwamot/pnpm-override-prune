@@ -1,7 +1,10 @@
 import { describe, expect, it } from "bun:test";
+import { isMap, parse, parseDocument } from "yaml";
 import {
+  cutsInFlow,
   endOfLine,
   endOfParent,
+  partsOfGap,
   removeKeys,
   startWithComments,
 } from "../src/splice.ts";
@@ -103,6 +106,88 @@ describe("removeKeys", () => {
     }
   });
 
+  it("takes the comments of a key in braces with it, and no others", () => {
+    // Each entry is written with its own comments, so a text without some of
+    // the names is what taking them out has to leave.
+    const above = (name: string) => `    # above ${name}, {it}\n`;
+    const forms = [
+      (name: string, comma: string) => `    ${name}: 1${comma} # by ${name}\n`,
+      (name: string, comma: string) => `${above(name)}    ${name}: 1${comma}\n`,
+      (name: string, comma: string) =>
+        `${above(name)}    #\n    ${name}: "#"${comma} # by, ${name}\n`,
+      (name: string, comma: string) => `    &own ${name}: 1${comma}\n`,
+      (name: string, comma: string) => `    ? ${name}\n    : 1${comma}\n`,
+      (name: string, comma: string) => `    ${name}${comma} # by ${name}\n`,
+    ];
+    for (const form of forms) {
+      for (const open of ["{\n", "{ # open\n", "{\n    # apart\n\n"]) {
+        for (const close of ["  }\n", "    # left\n  } # shut\nz: 1\n"]) {
+          for (const trailing of ["", ","]) {
+            for (const choice of CHOICES) {
+              const write = (names: readonly string[]) => {
+                const entries = names.map((name, index) =>
+                  form(
+                    JSON.stringify(name),
+                    index < names.length - 1 ? "," : trailing,
+                  ),
+                );
+                return `x: ${open}${entries.join("")}${close}`;
+              };
+              const kept = NAMES.filter((_, index) => !choice[index]);
+              if (kept.length === 0) {
+                continue;
+              }
+              for (const lineBreak of ["\n", "\r\n"]) {
+                expect(
+                  removeKeys(
+                    write(NAMES).replaceAll("\n", lineBreak),
+                    ["x"],
+                    goneOf(choice),
+                  ),
+                ).toBe(write(kept).replaceAll("\n", lineBreak));
+              }
+            }
+          }
+        }
+      }
+    }
+  });
+
+  it("leaves a mapping in braces readable wherever its comments are", () => {
+    const gaps = [
+      ", ",
+      ", # by\n  ",
+      " # by\n  , ",
+      ",\n\n  # apart\n\n  ",
+      ", # by\n\n  # apart\n\n  # above\n  ",
+    ];
+    const ends = ["}", " }", ",}", " # by\n  }", ", # by\n  # left\n  }"];
+    for (const first of gaps) {
+      for (const second of gaps) {
+        for (const end of ends) {
+          const text = `x: { a: 1${first}b: 2${second}c: 3${end}\nz: 1\n`;
+          for (let mask = 0; mask < 8; mask++) {
+            const isGone = (index: number) => (mask & (1 << index)) !== 0;
+            const names = ["a", "b", "c"];
+            const after = removeKeys(
+              text,
+              ["x"],
+              new Set(names.filter((_, i) => isGone(i))),
+            );
+            const wanted = Object.fromEntries(
+              names.flatMap((name, i) => (isGone(i) ? [] : [[name, i + 1]])),
+            );
+            expect(parse(after)).toEqual({ x: wanted, z: 1 });
+            if (mask !== 7) {
+              const apart = (of: string) => of.split("# apart").length;
+              expect(apart(after)).toBe(apart(text));
+            }
+          }
+        }
+      }
+    }
+  });
+
   it("keeps a byte order mark, and removes the same as without it", () => {
     const texts = [
       ...["", "# about x\n", "---\n", "\n"].flatMap((head) => [
@@ -161,6 +246,92 @@ describe("removeKeys", () => {
         );
       }
     }
+  });
+});
+
+describe("cutsInFlow", () => {
+  it("cuts inside the braces, in order, down to the entries that stay", () => {
+    const entries = [
+      ["a", "a: 1"],
+      ["b,}", "'b,}': &v '#, {'"],
+      ["日本", '&k "日本": ">=1, <2"'],
+      ["e", "? e"],
+    ] as const;
+    const gaps = [", ", ",", "\n  , ", ", # by, {\n  ", ",\n  # above }\n  "];
+    for (const gap of gaps) {
+      for (const [open, close] of [
+        ["{", "}"],
+        ["{ # open\n  ", " # by\n  }"],
+        ["{\n  ", ",\n  }"],
+      ] as const) {
+        for (const lineBreak of ["\n", "\r\n"]) {
+          const written = entries.map(([, entry]) => entry).join(gap);
+          const text = `x: ${open}${written}${close} # after\n`.replaceAll(
+            "\n",
+            lineBreak,
+          );
+          const map = parseDocument(text).get("x", true);
+          if (!isMap(map)) {
+            throw new Error(`no mapping in ${text}`);
+          }
+          const all: Record<string, unknown> = parse(text).x;
+          for (let mask = 0; mask < 2 ** entries.length; mask++) {
+            const gone = new Set<string>(
+              entries.flatMap(([name], i) => (mask & (1 << i) ? [name] : [])),
+            );
+            const cuts = cutsInFlow(text, map, gone);
+            const edges = cuts.flatMap(({ from, to }) => [from, to]);
+            expect(edges).toEqual(edges.toSorted((one, two) => one - two));
+            let after = "";
+            let at = 0;
+            for (const cut of cuts) {
+              after += text.slice(at, cut.from) + cut.text;
+              at = cut.to;
+            }
+            after += text.slice(at);
+            expect(parse(after)).toEqual({
+              x: Object.fromEntries(
+                Object.entries(all).filter(([name]) => !gone.has(name)),
+              ),
+            });
+            expect(after.startsWith("x: {")).toBe(true);
+            expect(after.endsWith(`} # after${lineBreak}`)).toBe(true);
+            if (gone.size === 0) {
+              expect(cuts).toEqual([]);
+            }
+          }
+        }
+      }
+    }
+  });
+});
+
+describe("partsOfGap", () => {
+  it("tells the parts apart in every combination, and loses nothing", () => {
+    for (const lineBreak of ["\n", "\r\n"]) {
+      const lines = (text: string) => text.replaceAll("\n", lineBreak);
+      for (const comma of ["", ",", " ,", " # a, b\n  ,"].map(lines)) {
+        for (const beside of ["", " # one, two", "\t#"]) {
+          for (const apart of ["\n  ", "\n\n  # x, y\n\n  "].map(lines)) {
+            for (const own of ["", "# up\n  ", "#\n  # up, 日本\n  "].map(
+              lines,
+            )) {
+              for (const props of ["", "&k ", "? ", "!!str "]) {
+                expect(
+                  partsOfGap(comma + beside + apart + own + props),
+                ).toEqual({ comma, beside, apart, own: own + props });
+              }
+            }
+          }
+        }
+      }
+    }
+    expect(partsOfGap("")).toEqual({
+      comma: "",
+      beside: "",
+      apart: "",
+      own: "",
+    });
   });
 });
 

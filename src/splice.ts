@@ -25,7 +25,7 @@ export function removeKeys(
     return content;
   }
   const cuts = map.flow
-    ? cutsInFlow(map, keys)
+    ? cutsInFlow(content, map, keys)
     : cutsInBlock(content, map, keys);
   return cuts.reduceRight(
     (text, { from, to, text: put }) =>
@@ -35,24 +35,88 @@ export function removeKeys(
 }
 
 /** The cuts for a mapping in braces, in the order of the text. */
-function cutsInFlow(map: YAMLMap, keys: ReadonlySet<string>): readonly Cut[] {
+export function cutsInFlow(
+  content: string,
+  map: YAMLMap,
+  keys: ReadonlySet<string>,
+): readonly Cut[] {
   const kept = map.items.findLastIndex((pair) => !keys.has(nameOf(pair)));
   const lastKept = map.items[kept];
   if (lastKept === undefined) {
     const [from, to] = map.range ?? [0, 0];
     return map.items.length === 0 ? [] : [{ from, to, text: "{}" }];
   }
+  const [opening = 0, end = 0] = map.range ?? [];
+  const gapBefore = (index: number) => {
+    const before = map.items[index - 1];
+    const after = map.items[index];
+    const at = before === undefined ? opening + 1 : endOf(before);
+    const to = after === undefined ? end - 1 : startOf(after);
+    return { at, ...partsOfGap(content.slice(at, to)) };
+  };
   const cuts = map.items.slice(0, kept).flatMap((pair, index) => {
-    const next = map.items[index + 1];
-    return next === undefined || !keys.has(nameOf(pair))
-      ? []
-      : [{ from: startOf(pair), to: startOf(next), text: "" }];
+    if (!keys.has(nameOf(pair))) {
+      return [];
+    }
+    const { at, comma, beside, apart } = gapBefore(index);
+    const next = gapBefore(index + 1);
+    const stays = next.apart + next.own;
+    const indent = stays.length - stays.trimStart().length;
+    return [
+      {
+        from: at + comma.length + beside.length + apart.length,
+        to: next.at + next.comma.length + next.beside.length + indent,
+        // A comment has to have a space before it.
+        text: apart === "" && stays.trimStart().startsWith("#") ? " " : "",
+      },
+    ];
   });
   const last = map.items.at(-1);
-  // The comma before what goes at the end goes with it.
-  return last === undefined || last === lastKept
-    ? cuts
-    : [...cuts, { from: endOf(lastKept), to: endOf(last), text: "" }];
+  if (last === undefined || last === lastKept) {
+    return cuts;
+  }
+  const { comma, beside } = gapBefore(kept + 1);
+  const closing = gapBefore(map.items.length);
+  const apart = map.items
+    .slice(kept + 1)
+    .map((_, index) => gapBefore(kept + 1 + index).apart);
+  // A comma stays before the brace only where there was one.
+  const between =
+    (closing.comma === "" ? comma.slice(0, -1) : comma) +
+    beside +
+    apart.join("");
+  // The brace must not end up in a comment.
+  const isOpen =
+    /#[^\n]*$/.test(between.trimEnd()) &&
+    !/^[ \t]*\r?\n/.test(closing.apart + closing.own);
+  return [
+    ...cuts,
+    {
+      from: endOf(lastKept),
+      to: endOf(last) + closing.comma.length + closing.beside.length,
+      text: isOpen ? between : between.trimEnd(),
+    },
+  ];
+}
+
+interface GapParts {
+  /** Up to the comma, which comments may come before. */
+  readonly comma: string;
+  /** The comment on the line of the entry or the brace before. */
+  readonly beside: string;
+  /** Spaces, and comments that belong to no entry. */
+  readonly apart: string;
+  /** The comments right above the entry after, and its tag or anchor. */
+  readonly own: string;
+}
+
+/** Tell apart what stands before an entry in braces, or before the brace. */
+export function partsOfGap(gap: string): GapParts {
+  const [, comma = "", beside = "", apart = "", own = ""] =
+    /^((?:\s|#[^\n]*\n)*,)?([ \t]*#[^\r\n]*)?((?:\s|#[^\n]*\n)*?)((?:#[^\n]*\n[ \t]*)*(?:[^\s#][\s\S]*)?)$/.exec(
+      gap,
+    ) ?? [];
+  return { comma, beside, apart, own };
 }
 
 /** The cuts for a mapping with a key a line, in the order of the text. */
