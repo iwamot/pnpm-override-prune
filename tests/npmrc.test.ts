@@ -5,6 +5,7 @@ import {
   buildRegistryConfig,
   DEFAULT_REGISTRY,
   envConfig,
+  envRegistry,
   expandEnv,
   hasReference,
   iniText,
@@ -540,6 +541,37 @@ describe("envConfig", () => {
       }
     }
     expect(envConfig({}, "registry")).toBeUndefined();
+  });
+});
+
+describe("envRegistry", () => {
+  it("takes pnpm's own variable first, in upper case before lower, and npm's after it", () => {
+    const names = [
+      "PNPM_CONFIG_REGISTRY",
+      "pnpm_config_registry",
+      "npm_config_registry",
+    ];
+    const values = [undefined, "", "https://r.example"];
+    for (const upper of values) {
+      for (const lower of values) {
+        for (const npm of values) {
+          const given = [upper, lower, npm].flatMap((value, rank) =>
+            value === undefined
+              ? []
+              : [[names[rank], value && `${value}/${rank}`] as const],
+          );
+          // One set to nothing is not a setting.
+          const first = given.find(([, value]) => value);
+          for (const ordered of [given, given.toReversed()]) {
+            const env = {
+              ...Object.fromEntries(ordered),
+              Pnpm_Config_Registry: "https://other.example",
+            };
+            expect(envRegistry(env)).toBe(first?.[1]);
+          }
+        }
+      }
+    }
   });
 });
 

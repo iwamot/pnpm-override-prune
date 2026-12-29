@@ -101,7 +101,7 @@ Versions younger than [`minimumReleaseAge`](https://pnpm.io/settings/dependency-
 
 The registry is resolved the way npm and pnpm resolve it, so a project that already installs from a private registry needs no extra setup:
 
-1. the `npm_config_registry` environment variable
+1. the `pnpm_config_registry` environment variable, which pnpm 11 and later read, then `npm_config_registry`, which npm, pnpm 10 and aube read
 2. `registry=` in the project's `.npmrc` (next to the audited `package.json`)
 3. `registry=` in the user's `.npmrc` (`~/.npmrc`, or the file named by `NPM_CONFIG_USERCONFIG`, which is what `actions/setup-node` sets)
 4. `https://registry.npmjs.org`

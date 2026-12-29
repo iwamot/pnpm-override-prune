@@ -1,6 +1,6 @@
 /**
  * Registry selection and credentials from npm's configuration surface: the
- * `npm_config_*` environment, the project `.npmrc`, and the user `.npmrc`.
+ * environment, the project `.npmrc`, and the user `.npmrc`.
  * Everything here is pure; callers read the files and pass the text in.
  */
 
@@ -52,6 +52,19 @@ export function envConfig(env: Env, key: string): string | undefined {
     }
   }
   return undefined;
+}
+
+/**
+ * The registry set by the environment. pnpm 11 and later read a variable of
+ * their own, in upper case first, and in no mixture of cases. pnpm 10 and
+ * aube read npm's.
+ */
+export function envRegistry(env: Env): string | undefined {
+  return (
+    env.PNPM_CONFIG_REGISTRY ||
+    env.pnpm_config_registry ||
+    envConfig(env, "registry")
+  );
 }
 
 export function userNpmrcPath(env: Env, homeDir: string): string {
@@ -209,9 +222,7 @@ export function buildRegistryConfig(
     ...project.entries,
   ]);
   const defaultRegistry =
-    envConfig(input.env, "registry") ??
-    entries.get("registry") ??
-    DEFAULT_REGISTRY;
+    envRegistry(input.env) ?? entries.get("registry") ?? DEFAULT_REGISTRY;
   assertRegistryUrl(defaultRegistry);
   for (const [key, value] of entries) {
     if (isRegistryKey(key) && key !== "registry") {
