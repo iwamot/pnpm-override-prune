@@ -145,6 +145,23 @@ describe("removeKeys", () => {
       expect(removeKeys(odd, ["x"], new Set(["a"]))).toBe(odd);
     }
   });
+
+  it("tells keys without quotes apart as they are written", () => {
+    const keys = ["1.1", "1.10", "1", "01", "0x1", "true", "True", "null", "~"];
+    for (const key of keys) {
+      const kept = keys.filter((other) => other !== key);
+      for (const write of [
+        (names: readonly string[]) =>
+          `x:\n${names.map((name) => `  ${name}: 1.0\n`).join("")}`,
+        (names: readonly string[]) =>
+          `x: { ${names.map((name) => `${name}: 1.0`).join(", ")} }\n`,
+      ]) {
+        expect(removeKeys(write(keys), ["x"], new Set([key]))).toBe(
+          write(kept),
+        );
+      }
+    }
+  });
 });
 
 describe("startWithComments", () => {
