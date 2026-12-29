@@ -48,13 +48,32 @@ export function failureMessage(
   return `failed to fetch '${name}' from registry: ${detail}${suffix}`;
 }
 
+/**
+ * What an error says, with the reason fetch keeps apart: its own message is
+ * only "fetch failed" or "terminated". A host whose every address failed gives
+ * a reason with an empty message, which leaves the code to tell.
+ */
+export function errorDetail(error: unknown): string {
+  if (!(error instanceof Error)) {
+    return String(error);
+  }
+  const { message, cause } = error;
+  if (!(cause instanceof Error)) {
+    return message;
+  }
+  const code = "code" in cause ? String(cause.code) : "";
+  return `${message}: ${cause.message.trim() || code}`;
+}
+
 export function failed(
   name: string,
   cause: unknown,
   attempts: number,
 ): FetchOutcome {
-  const detail = cause instanceof Error ? cause.message : String(cause);
-  return { kind: "failed", message: failureMessage(name, detail, attempts) };
+  return {
+    kind: "failed",
+    message: failureMessage(name, errorDetail(cause), attempts),
+  };
 }
 
 export type NextStep =
