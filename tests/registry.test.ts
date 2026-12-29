@@ -104,6 +104,7 @@ describe("parsePackageMetadata", () => {
     const markers = [
       [undefined, false],
       [null, false],
+      [false, false],
       ["use 2.x", true],
       ["", true],
       [true, true],

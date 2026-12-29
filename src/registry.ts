@@ -128,7 +128,9 @@ export function parsePackageMetadata(
     versions.set(version, {
       version,
       dependencies: mergeDepFields(versionData),
-      deprecated: versionData.deprecated != null,
+      // The npm registry serves `false` for some versions never deprecated.
+      deprecated:
+        versionData.deprecated != null && versionData.deprecated !== false,
     });
   }
   const distTags = raw["dist-tags"];
