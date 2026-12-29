@@ -16,6 +16,7 @@ import {
   unquote,
   userNpmrcPath,
 } from "../src/npmrc.ts";
+import recorded from "./fixtures/npmrc.json";
 
 describe("parseNpmrc", () => {
   it("recovers each selected setting across equivalent ini encodings", () => {
@@ -269,6 +270,76 @@ describe("buildRegistryConfig", () => {
         );
       }
     }
+  });
+});
+
+/**
+ * What this tool does that no version of pnpm does, and why. The rest of the
+ * recorded files are read as at least one of the versions reads them: where
+ * they disagree, following any is right for someone.
+ */
+const UNLIKE_PNPM = [
+  {
+    why: "a variable is expanded in the project's file too, which pnpm leaves to the user's",
+    is: (file: RecordedFile) =>
+      /\$\{(?!NONE\}|NONE\?)/.test(file.project ?? ""),
+  },
+  {
+    why: "a variable that isn't set and has no default stops the tool, where pnpm does so only in the URL of a registry",
+    is: (file: RecordedFile) =>
+      /^(?!.*registry=).*\$\{NONE\??\}/m.test(
+        `${file.project ?? ""}${file.user ?? ""}`,
+      ),
+  },
+  {
+    why: "a # right after the URL is a part of it, as pnpm 12 has it, and the request it sent named no package",
+    is: (file: RecordedFile) => file.project?.includes("/npm/#c") === true,
+  },
+  {
+    why: "a user name with a password is not read",
+    is: (file: RecordedFile) =>
+      `${file.project}${file.user}`.includes(":_password="),
+  },
+  {
+    why: "credentials that name no registry are not sent to any",
+    is: (file: RecordedFile) =>
+      /^_auth(Token)?=/m.test(file.project ?? file.user ?? ""),
+  },
+];
+
+type RecordedFile = (typeof recorded.files)[number];
+
+describe("buildRegistryConfig and registryFor", () => {
+  it("send a package where pnpm sent it, with the same credentials", () => {
+    const unexpected: unknown[] = [];
+    for (const file of recorded.files) {
+      let ours: string;
+      try {
+        const { baseUrl, authorization } = registryFor(
+          file.name,
+          buildRegistryConfig({
+            env: file.env,
+            projectNpmrc: file.project,
+            userNpmrc: file.user,
+          }),
+        );
+        // A header loses the space at its end on the way.
+        ours = `${baseUrl} ${authorization?.trim()}`;
+      } catch (error) {
+        expect(error).toBeInstanceOf(NpmrcConfigError);
+        ours = "nowhere";
+      }
+      const theirs = file.answers.map((answer) =>
+        answer === null
+          ? "nowhere"
+          : `${answer.registry} ${answer.authorization ?? undefined}`,
+      );
+      const like = !UNLIKE_PNPM.some(({ is }) => is(file));
+      if (theirs.includes(ours) !== like) {
+        unexpected.push({ file, ours, theirs });
+      }
+    }
+    expect(unexpected).toEqual([]);
   });
 });
 
