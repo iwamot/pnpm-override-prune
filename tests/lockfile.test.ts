@@ -10,6 +10,7 @@ import {
   parseResolvedVersion,
   parseSnapshotKey,
   UnsupportedLockfileVersionError,
+  unaliasedKey,
 } from "../src/lockfile.ts";
 
 describe("lockfile package identities", () => {
@@ -220,6 +221,7 @@ describe("parseLockfile", () => {
               .map((edge) => ({
                 parentKey: edge.parent + decoration,
                 resolvedVersion: edge.version,
+                isAnyVersionPeer: false,
               }));
             const actual = lf.transitiveParents.get(target);
             expect(actual).toHaveLength(expected.length);
@@ -485,6 +487,60 @@ describe("extractImporterVersions", () => {
   });
 });
 
+describe("unaliasedKey", () => {
+  // What pnpm and aube write for `"al": "npm:<real>@<version>"`: pnpm the real
+  // name; aube the alias, qualified if another package has that name and
+  // version, with the real name in the `aliasOf` of the peerless entry.
+  const reals = ["debug", "@s/real"];
+  const aliases = ["al", "@x/al", "debug-4"];
+  const versions = ["4.3.1", "2.0.0-rc.1+build.7"];
+
+  it("names the package itself, whichever tool wrote the key", () => {
+    for (const real of reals) {
+      for (const version of versions) {
+        for (const peers of PEERS) {
+          for (const base of [
+            `${real}@${version}`,
+            ...aliases.flatMap((alias) => [
+              `${alias}@${version}`,
+              `${alias}@npm:${real}@${version}`,
+            ]),
+          ]) {
+            const own = base === `${real}@${version}`;
+            const entry = own ? { resolution: {} } : { aliasOf: real };
+            const packages = {
+              "al@1.0.0": { aliasOf: "another" },
+              [base]: entry,
+            };
+            const key = `${base}${peers}`;
+            expect(parseSnapshotKey(unaliasedKey(key, entry))).toEqual({
+              name: real,
+              version,
+            });
+            const [parent] =
+              extractTransitiveParents({
+                packages,
+                snapshots: { [key]: { dependencies: { ms: "2.1.3" } } },
+              }).get("ms") ?? [];
+            expect(parseSnapshotKey(parent?.parentKey ?? "")).toEqual({
+              name: real,
+              version,
+            });
+          }
+        }
+      }
+    }
+  });
+
+  it("leaves a key alone when nothing says it is an alias", () => {
+    for (const key of ["a@1.0.0", "@s/a@1.0.0(p@1.0.0)", "a@file:b", "bad"]) {
+      for (const entry of [...NO_MAPPINGS, {}, { aliasOf: null }]) {
+        expect(unaliasedKey(key, entry)).toBe(key);
+      }
+    }
+  });
+});
+
 describe("extractTransitiveParents", () => {
   it("turns what each package depends on into what depends on each", () => {
     const parents = ["a@1.0.0", "a@2.0.0(p@1.0.0)", "@s/b@1.0.0"];
@@ -518,6 +574,35 @@ describe("extractTransitiveParents", () => {
             )
             .toSorted(),
         ).toEqual(kept.map((e) => `${e.target} < ${e.parent}`).toSorted());
+      }
+    }
+  });
+
+  it("tells a peer of any version from other dependencies and ranges", () => {
+    // `packages` keys have no peers; the target may be a peer or not, and pnpm
+    // puts an override's range in the place of the package's own.
+    for (const peers of PEERS) {
+      for (const parent of ["a@1.0.0", "@s/a@https://host.example/a.tgz"]) {
+        for (const target of ["x", "@s/y"]) {
+          for (const [peerDependencies, expected] of [
+            [undefined, false],
+            [{}, false],
+            [{ other: "*" }, false],
+            [{ [target]: "*" }, true],
+            [{ [target]: "*", other: "^1.0.0" }, true],
+            [{ [target]: ">=1.0.0 <2" }, false],
+          ] as const) {
+            const found = extractTransitiveParents({
+              packages: { [parent]: { peerDependencies } },
+              snapshots: {
+                [`${parent}${peers}`]: { dependencies: { [target]: "1.0.0" } },
+              },
+            });
+            expect(
+              found.get(target)?.map((edge) => edge.isAnyVersionPeer),
+            ).toEqual([expected]);
+          }
+        }
       }
     }
   });
