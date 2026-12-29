@@ -203,6 +203,12 @@ export async function runAudit(
   const { overrides, lockfile, directDeps, registryConfig, releasePolicy } =
     project;
 
+  for (const key of registryConfig.ignored) {
+    process.stderr.write(
+      `warning: ignored ${key} in the project's .npmrc, where environment variables are not expanded; set it in the user's .npmrc\n`,
+    );
+  }
+
   // Pre-fire all registry fetches in parallel; the client caches each
   // promise, so output can stream in entry order and await only the
   // per-entry subset. A failed fetch is reported once here; the entries
