@@ -3211,6 +3211,522 @@
         { "registry": "http://r.example/npm", "authorization": "Bearer far" },
         { "registry": "http://r.example/npm", "authorization": "Bearer" }
       ]
+    },
+    {
+      "name": "p",
+      "project": "registry=http://a.example/\n",
+      "user": "registry=http://b.example/\n",
+      "env": { "pnpm_config_registry": "http://o.example/" },
+      "answers": [
+        { "registry": "http://a.example", "authorization": null },
+        { "registry": "http://o.example", "authorization": null },
+        { "registry": "http://o.example", "authorization": null }
+      ]
+    },
+    {
+      "name": "p",
+      "project": "registry=http://a.example/\n",
+      "user": "registry=http://b.example/\n",
+      "env": { "PNPM_CONFIG_REGISTRY": "http://o.example/" },
+      "answers": [
+        { "registry": "http://a.example", "authorization": null },
+        { "registry": "http://o.example", "authorization": null },
+        { "registry": "http://o.example", "authorization": null }
+      ]
+    },
+    {
+      "name": "p",
+      "project": "registry=http://a.example/\n",
+      "user": "registry=http://b.example/\n",
+      "env": {
+        "pnpm_config_registry": "http://o.example/",
+        "npm_config_registry": "http://e.example/"
+      },
+      "answers": [
+        { "registry": "http://e.example", "authorization": null },
+        { "registry": "http://o.example", "authorization": null },
+        { "registry": "http://o.example", "authorization": null }
+      ]
+    },
+    {
+      "name": "p",
+      "project": "registry=http://a.example/\n",
+      "user": "registry=http://b.example/\n",
+      "env": {
+        "pnpm_config_registry": "http://o.example/",
+        "PNPM_CONFIG_REGISTRY": "http://e.example/"
+      },
+      "answers": [
+        { "registry": "http://a.example", "authorization": null },
+        { "registry": "http://e.example", "authorization": null },
+        { "registry": "http://e.example", "authorization": null }
+      ]
+    },
+    {
+      "name": "p",
+      "project": "registry=http://a.example/\n",
+      "user": "registry=http://b.example/\n",
+      "env": {
+        "pnpm_config_registry": "",
+        "npm_config_registry": "http://e.example/"
+      },
+      "answers": [
+        { "registry": "http://e.example", "authorization": null },
+        { "registry": "http://a.example", "authorization": null },
+        { "registry": "http://a.example", "authorization": null }
+      ]
+    },
+    {
+      "name": "p",
+      "project": "registry=http://a.example/\n",
+      "user": "registry=http://b.example/\n",
+      "env": { "pnpm_config_registry": "" },
+      "answers": [
+        { "registry": "http://a.example", "authorization": null },
+        { "registry": "http://a.example", "authorization": null },
+        { "registry": "http://a.example", "authorization": null }
+      ]
+    },
+    {
+      "name": "p",
+      "project": "registry=http://a.example/\n",
+      "user": "registry=http://b.example/\n",
+      "env": { "Pnpm_Config_Registry": "http://o.example/" },
+      "answers": [
+        { "registry": "http://a.example", "authorization": null },
+        { "registry": "http://a.example", "authorization": null },
+        { "registry": "http://a.example", "authorization": null }
+      ]
+    },
+    {
+      "name": "p",
+      "project": null,
+      "user": null,
+      "env": { "pnpm_config_registry": "http://o.example/" },
+      "answers": [
+        { "registry": "https://registry.npmjs.org", "authorization": null },
+        { "registry": "http://o.example", "authorization": null },
+        { "registry": "http://o.example", "authorization": null }
+      ]
+    },
+    {
+      "name": "p",
+      "project": null,
+      "user": null,
+      "env": { "PNPM_CONFIG_REGISTRY": "http://o.example/" },
+      "answers": [
+        { "registry": "https://registry.npmjs.org", "authorization": null },
+        { "registry": "http://o.example", "authorization": null },
+        { "registry": "http://o.example", "authorization": null }
+      ]
+    },
+    {
+      "name": "p",
+      "project": null,
+      "user": null,
+      "env": {
+        "pnpm_config_registry": "http://o.example/",
+        "npm_config_registry": "http://e.example/"
+      },
+      "answers": [
+        { "registry": "http://e.example", "authorization": null },
+        { "registry": "http://o.example", "authorization": null },
+        { "registry": "http://o.example", "authorization": null }
+      ]
+    },
+    {
+      "name": "p",
+      "project": null,
+      "user": null,
+      "env": {
+        "pnpm_config_registry": "http://o.example/",
+        "PNPM_CONFIG_REGISTRY": "http://e.example/"
+      },
+      "answers": [
+        { "registry": "https://registry.npmjs.org", "authorization": null },
+        { "registry": "http://e.example", "authorization": null },
+        { "registry": "http://e.example", "authorization": null }
+      ]
+    },
+    {
+      "name": "p",
+      "project": null,
+      "user": null,
+      "env": {
+        "pnpm_config_registry": "",
+        "npm_config_registry": "http://e.example/"
+      },
+      "answers": [
+        { "registry": "http://e.example", "authorization": null },
+        { "registry": "https://registry.npmjs.org", "authorization": null },
+        { "registry": "https://registry.npmjs.org", "authorization": null }
+      ]
+    },
+    {
+      "name": "p",
+      "project": null,
+      "user": null,
+      "env": { "pnpm_config_registry": "" },
+      "answers": [
+        { "registry": "https://registry.npmjs.org", "authorization": null },
+        { "registry": "https://registry.npmjs.org", "authorization": null },
+        { "registry": "https://registry.npmjs.org", "authorization": null }
+      ]
+    },
+    {
+      "name": "p",
+      "project": null,
+      "user": null,
+      "env": { "Pnpm_Config_Registry": "http://o.example/" },
+      "answers": [
+        { "registry": "https://registry.npmjs.org", "authorization": null },
+        { "registry": "https://registry.npmjs.org", "authorization": null },
+        { "registry": "https://registry.npmjs.org", "authorization": null }
+      ]
+    },
+    {
+      "name": "p",
+      "project": "@s:registry=http://s.example/\n",
+      "user": null,
+      "env": { "pnpm_config_registry": "http://o.example/" },
+      "answers": [
+        { "registry": "https://registry.npmjs.org", "authorization": null },
+        { "registry": "http://o.example", "authorization": null },
+        { "registry": "http://o.example", "authorization": null }
+      ]
+    },
+    {
+      "name": "p",
+      "project": "@s:registry=http://s.example/\n",
+      "user": null,
+      "env": { "PNPM_CONFIG_REGISTRY": "http://o.example/" },
+      "answers": [
+        { "registry": "https://registry.npmjs.org", "authorization": null },
+        { "registry": "http://o.example", "authorization": null },
+        { "registry": "http://o.example", "authorization": null }
+      ]
+    },
+    {
+      "name": "p",
+      "project": "@s:registry=http://s.example/\n",
+      "user": null,
+      "env": {
+        "pnpm_config_registry": "http://o.example/",
+        "npm_config_registry": "http://e.example/"
+      },
+      "answers": [
+        { "registry": "http://e.example", "authorization": null },
+        { "registry": "http://o.example", "authorization": null },
+        { "registry": "http://o.example", "authorization": null }
+      ]
+    },
+    {
+      "name": "p",
+      "project": "@s:registry=http://s.example/\n",
+      "user": null,
+      "env": {
+        "pnpm_config_registry": "http://o.example/",
+        "PNPM_CONFIG_REGISTRY": "http://e.example/"
+      },
+      "answers": [
+        { "registry": "https://registry.npmjs.org", "authorization": null },
+        { "registry": "http://e.example", "authorization": null },
+        { "registry": "http://e.example", "authorization": null }
+      ]
+    },
+    {
+      "name": "p",
+      "project": "@s:registry=http://s.example/\n",
+      "user": null,
+      "env": {
+        "pnpm_config_registry": "",
+        "npm_config_registry": "http://e.example/"
+      },
+      "answers": [
+        { "registry": "http://e.example", "authorization": null },
+        { "registry": "https://registry.npmjs.org", "authorization": null },
+        { "registry": "https://registry.npmjs.org", "authorization": null }
+      ]
+    },
+    {
+      "name": "p",
+      "project": "@s:registry=http://s.example/\n",
+      "user": null,
+      "env": { "pnpm_config_registry": "" },
+      "answers": [
+        { "registry": "https://registry.npmjs.org", "authorization": null },
+        { "registry": "https://registry.npmjs.org", "authorization": null },
+        { "registry": "https://registry.npmjs.org", "authorization": null }
+      ]
+    },
+    {
+      "name": "p",
+      "project": "@s:registry=http://s.example/\n",
+      "user": null,
+      "env": { "Pnpm_Config_Registry": "http://o.example/" },
+      "answers": [
+        { "registry": "https://registry.npmjs.org", "authorization": null },
+        { "registry": "https://registry.npmjs.org", "authorization": null },
+        { "registry": "https://registry.npmjs.org", "authorization": null }
+      ]
+    },
+    {
+      "name": "@s/p",
+      "project": "registry=http://a.example/\n",
+      "user": "registry=http://b.example/\n",
+      "env": { "pnpm_config_registry": "http://o.example/" },
+      "answers": [
+        { "registry": "http://a.example", "authorization": null },
+        { "registry": "http://o.example", "authorization": null },
+        { "registry": "http://o.example", "authorization": null }
+      ]
+    },
+    {
+      "name": "@s/p",
+      "project": "registry=http://a.example/\n",
+      "user": "registry=http://b.example/\n",
+      "env": { "PNPM_CONFIG_REGISTRY": "http://o.example/" },
+      "answers": [
+        { "registry": "http://a.example", "authorization": null },
+        { "registry": "http://o.example", "authorization": null },
+        { "registry": "http://o.example", "authorization": null }
+      ]
+    },
+    {
+      "name": "@s/p",
+      "project": "registry=http://a.example/\n",
+      "user": "registry=http://b.example/\n",
+      "env": {
+        "pnpm_config_registry": "http://o.example/",
+        "npm_config_registry": "http://e.example/"
+      },
+      "answers": [
+        { "registry": "http://e.example", "authorization": null },
+        { "registry": "http://o.example", "authorization": null },
+        { "registry": "http://o.example", "authorization": null }
+      ]
+    },
+    {
+      "name": "@s/p",
+      "project": "registry=http://a.example/\n",
+      "user": "registry=http://b.example/\n",
+      "env": {
+        "pnpm_config_registry": "http://o.example/",
+        "PNPM_CONFIG_REGISTRY": "http://e.example/"
+      },
+      "answers": [
+        { "registry": "http://a.example", "authorization": null },
+        { "registry": "http://e.example", "authorization": null },
+        { "registry": "http://e.example", "authorization": null }
+      ]
+    },
+    {
+      "name": "@s/p",
+      "project": "registry=http://a.example/\n",
+      "user": "registry=http://b.example/\n",
+      "env": {
+        "pnpm_config_registry": "",
+        "npm_config_registry": "http://e.example/"
+      },
+      "answers": [
+        { "registry": "http://e.example", "authorization": null },
+        { "registry": "http://a.example", "authorization": null },
+        { "registry": "http://a.example", "authorization": null }
+      ]
+    },
+    {
+      "name": "@s/p",
+      "project": "registry=http://a.example/\n",
+      "user": "registry=http://b.example/\n",
+      "env": { "pnpm_config_registry": "" },
+      "answers": [
+        { "registry": "http://a.example", "authorization": null },
+        { "registry": "http://a.example", "authorization": null },
+        { "registry": "http://a.example", "authorization": null }
+      ]
+    },
+    {
+      "name": "@s/p",
+      "project": "registry=http://a.example/\n",
+      "user": "registry=http://b.example/\n",
+      "env": { "Pnpm_Config_Registry": "http://o.example/" },
+      "answers": [
+        { "registry": "http://a.example", "authorization": null },
+        { "registry": "http://a.example", "authorization": null },
+        { "registry": "http://a.example", "authorization": null }
+      ]
+    },
+    {
+      "name": "@s/p",
+      "project": null,
+      "user": null,
+      "env": { "pnpm_config_registry": "http://o.example/" },
+      "answers": [
+        { "registry": "https://registry.npmjs.org", "authorization": null },
+        { "registry": "http://o.example", "authorization": null },
+        { "registry": "http://o.example", "authorization": null }
+      ]
+    },
+    {
+      "name": "@s/p",
+      "project": null,
+      "user": null,
+      "env": { "PNPM_CONFIG_REGISTRY": "http://o.example/" },
+      "answers": [
+        { "registry": "https://registry.npmjs.org", "authorization": null },
+        { "registry": "http://o.example", "authorization": null },
+        { "registry": "http://o.example", "authorization": null }
+      ]
+    },
+    {
+      "name": "@s/p",
+      "project": null,
+      "user": null,
+      "env": {
+        "pnpm_config_registry": "http://o.example/",
+        "npm_config_registry": "http://e.example/"
+      },
+      "answers": [
+        { "registry": "http://e.example", "authorization": null },
+        { "registry": "http://o.example", "authorization": null },
+        { "registry": "http://o.example", "authorization": null }
+      ]
+    },
+    {
+      "name": "@s/p",
+      "project": null,
+      "user": null,
+      "env": {
+        "pnpm_config_registry": "http://o.example/",
+        "PNPM_CONFIG_REGISTRY": "http://e.example/"
+      },
+      "answers": [
+        { "registry": "https://registry.npmjs.org", "authorization": null },
+        { "registry": "http://e.example", "authorization": null },
+        { "registry": "http://e.example", "authorization": null }
+      ]
+    },
+    {
+      "name": "@s/p",
+      "project": null,
+      "user": null,
+      "env": {
+        "pnpm_config_registry": "",
+        "npm_config_registry": "http://e.example/"
+      },
+      "answers": [
+        { "registry": "http://e.example", "authorization": null },
+        { "registry": "https://registry.npmjs.org", "authorization": null },
+        { "registry": "https://registry.npmjs.org", "authorization": null }
+      ]
+    },
+    {
+      "name": "@s/p",
+      "project": null,
+      "user": null,
+      "env": { "pnpm_config_registry": "" },
+      "answers": [
+        { "registry": "https://registry.npmjs.org", "authorization": null },
+        { "registry": "https://registry.npmjs.org", "authorization": null },
+        { "registry": "https://registry.npmjs.org", "authorization": null }
+      ]
+    },
+    {
+      "name": "@s/p",
+      "project": null,
+      "user": null,
+      "env": { "Pnpm_Config_Registry": "http://o.example/" },
+      "answers": [
+        { "registry": "https://registry.npmjs.org", "authorization": null },
+        { "registry": "https://registry.npmjs.org", "authorization": null },
+        { "registry": "https://registry.npmjs.org", "authorization": null }
+      ]
+    },
+    {
+      "name": "@s/p",
+      "project": "@s:registry=http://s.example/\n",
+      "user": null,
+      "env": { "pnpm_config_registry": "http://o.example/" },
+      "answers": [
+        { "registry": "http://s.example", "authorization": null },
+        { "registry": "http://s.example", "authorization": null },
+        { "registry": "http://s.example", "authorization": null }
+      ]
+    },
+    {
+      "name": "@s/p",
+      "project": "@s:registry=http://s.example/\n",
+      "user": null,
+      "env": { "PNPM_CONFIG_REGISTRY": "http://o.example/" },
+      "answers": [
+        { "registry": "http://s.example", "authorization": null },
+        { "registry": "http://s.example", "authorization": null },
+        { "registry": "http://s.example", "authorization": null }
+      ]
+    },
+    {
+      "name": "@s/p",
+      "project": "@s:registry=http://s.example/\n",
+      "user": null,
+      "env": {
+        "pnpm_config_registry": "http://o.example/",
+        "npm_config_registry": "http://e.example/"
+      },
+      "answers": [
+        { "registry": "http://s.example", "authorization": null },
+        { "registry": "http://s.example", "authorization": null },
+        { "registry": "http://s.example", "authorization": null }
+      ]
+    },
+    {
+      "name": "@s/p",
+      "project": "@s:registry=http://s.example/\n",
+      "user": null,
+      "env": {
+        "pnpm_config_registry": "http://o.example/",
+        "PNPM_CONFIG_REGISTRY": "http://e.example/"
+      },
+      "answers": [
+        { "registry": "http://s.example", "authorization": null },
+        { "registry": "http://s.example", "authorization": null },
+        { "registry": "http://s.example", "authorization": null }
+      ]
+    },
+    {
+      "name": "@s/p",
+      "project": "@s:registry=http://s.example/\n",
+      "user": null,
+      "env": {
+        "pnpm_config_registry": "",
+        "npm_config_registry": "http://e.example/"
+      },
+      "answers": [
+        { "registry": "http://s.example", "authorization": null },
+        { "registry": "http://s.example", "authorization": null },
+        { "registry": "http://s.example", "authorization": null }
+      ]
+    },
+    {
+      "name": "@s/p",
+      "project": "@s:registry=http://s.example/\n",
+      "user": null,
+      "env": { "pnpm_config_registry": "" },
+      "answers": [
+        { "registry": "http://s.example", "authorization": null },
+        { "registry": "http://s.example", "authorization": null },
+        { "registry": "http://s.example", "authorization": null }
+      ]
+    },
+    {
+      "name": "@s/p",
+      "project": "@s:registry=http://s.example/\n",
+      "user": null,
+      "env": { "Pnpm_Config_Registry": "http://o.example/" },
+      "answers": [
+        { "registry": "http://s.example", "authorization": null },
+        { "registry": "http://s.example", "authorization": null },
+        { "registry": "http://s.example", "authorization": null }
+      ]
     }
   ]
 }
