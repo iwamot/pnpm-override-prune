@@ -46,17 +46,17 @@ jobs:
             rekor.sigstore.dev:443
             tuf-repo-cdn.sigstore.dev:443
 
-      - uses: iwamot/actions/release-tag@d59dc05526e0ed61f0b9c7d6031339c4d482c42d # v2.21.0
+      - uses: iwamot/actions/release-tag@75ce6095856a3db0068d78e93a745bff6a32d6dc # v2.21.2
         id: release-tag
         with:
           tag: ${{ inputs.tag || '' }}
 
-      - uses: iwamot/actions/release-draft@d59dc05526e0ed61f0b9c7d6031339c4d482c42d # v2.21.0
+      - uses: iwamot/actions/release-draft@75ce6095856a3db0068d78e93a745bff6a32d6dc # v2.21.2
         with:
           tag: ${{ steps.release-tag.outputs.tag }}
-      - uses: iwamot/actions/npm-publish@d59dc05526e0ed61f0b9c7d6031339c4d482c42d # v2.21.0
+      - uses: iwamot/actions/npm-publish@75ce6095856a3db0068d78e93a745bff6a32d6dc # v2.21.2
         with:
           tag: ${{ steps.release-tag.outputs.tag }}
-      - uses: iwamot/actions/release-publish@d59dc05526e0ed61f0b9c7d6031339c4d482c42d # v2.21.0
+      - uses: iwamot/actions/release-publish@75ce6095856a3db0068d78e93a745bff6a32d6dc # v2.21.2
         with:
           tag: ${{ steps.release-tag.outputs.tag }}
