@@ -22,6 +22,8 @@ export interface RegistryConfig {
   readonly defaultRegistry: string;
   /** Merged `.npmrc` entries, project layer over user layer. */
   readonly entries: ReadonlyMap<string, string>;
+  /** Keys of the project's credentials left out for referring to a variable. */
+  readonly ignored: readonly string[];
 }
 
 export interface RegistryTarget {
@@ -62,14 +64,18 @@ export function userNpmrcPath(env: Env, homeDir: string): string {
 
 const ENV_EXPRESSION = /(\\*)\$\{([^${}]+?)(?:(:?-)([^${}]*))?\}/g;
 
+/** Reports whether a text refers to a variable, escaped or not. */
+export function hasReference(text: string): boolean {
+  return text.search(ENV_EXPRESSION) !== -1;
+}
+
 /**
  * Expands `${VAR}` the way pnpm does: an odd number of preceding backslashes
  * escapes the expression, and `${VAR-default}` and `${VAR:-default}` give what
  * stands in for a variable that isn't set, the second also for an empty one.
- * Without a default, a variable that isn't set is a configuration error rather
- * than an empty string.
+ * Without a default, a variable that isn't set is an empty string.
  */
-export function expandEnv(value: string, env: Env, line: string): string {
+export function expandEnv(value: string, env: Env): string {
   return value.replace(
     ENV_EXPRESSION,
     (
@@ -84,13 +90,7 @@ export function expandEnv(value: string, env: Env, line: string): string {
       }
       const current = env[name];
       const unset = operator === ":-" ? !current : current === undefined;
-      const replacement = unset ? fallback : current;
-      if (replacement === undefined) {
-        throw new NpmrcConfigError(
-          `failed to replace env in config: ${line.trim()}`,
-        );
-      }
-      return backslashes + replacement;
+      return backslashes + ((unset ? fallback : current) ?? "");
     },
   );
 }
@@ -118,10 +118,11 @@ export function iniText(text: string): string {
 
 /**
  * Minimal ini reader for `.npmrc`: `key=value` lines, `#` / `;` comments,
- * blank lines, and section headers (ignored, as npm does).
+ * blank lines, and section headers (ignored, as pnpm 12 does). The settings
+ * come in the order they are written, with their variables as they are.
  */
-export function parseNpmrc(text: string, env: Env): Map<string, string> {
-  const entries = new Map<string, string>();
+export function parseNpmrc(text: string): [key: string, value: string][] {
+  const settings: [string, string][] = [];
   for (const line of text.split(/\r?\n/)) {
     const trimmed = line.trim();
     if (
@@ -136,11 +137,57 @@ export function parseNpmrc(text: string, env: Env): Map<string, string> {
     if (eq === -1) {
       continue;
     }
-    const key = iniText(trimmed.slice(0, eq).trim());
-    const value = iniText(trimmed.slice(eq + 1).trim());
-    entries.set(key, expandEnv(value, env, line));
+    settings.push([
+      iniText(trimmed.slice(0, eq).trim()),
+      iniText(trimmed.slice(eq + 1).trim()),
+    ]);
   }
-  return entries;
+  return settings;
+}
+
+export function isRegistryKey(key: string): boolean {
+  return (
+    key === "registry" || (key.startsWith("@") && key.endsWith(":registry"))
+  );
+}
+
+/** What the user's own `.npmrc` sets, with its variables expanded. */
+export function userEntries(text: string, env: Env): Map<string, string> {
+  return new Map(
+    parseNpmrc(text).map(([key, value]) => [
+      expandEnv(key, env),
+      expandEnv(value, env),
+    ]),
+  );
+}
+
+export interface ProjectEntries {
+  readonly entries: ReadonlyMap<string, string>;
+  /** Keys of the credentials left out for referring to a variable. */
+  readonly ignored: readonly string[];
+}
+
+/**
+ * What the project's `.npmrc` sets. That file comes with the repository, so a
+ * variable in it could send a secret of whoever runs this to a host the
+ * repository names. As in pnpm, a registry that refers to one is an error, and
+ * any other setting that does is left out.
+ */
+export function projectEntries(text: string): ProjectEntries {
+  const entries = new Map<string, string>();
+  const ignored: string[] = [];
+  for (const [key, value] of parseNpmrc(text)) {
+    if (!hasReference(key) && !hasReference(value)) {
+      entries.set(key, value);
+    } else if (isRegistryKey(key)) {
+      throw new NpmrcConfigError(
+        `environment variables are not expanded in the project's .npmrc, so move this to the user's: ${key}=${value}`,
+      );
+    } else if (/:_auth(Token)?$/.test(key)) {
+      ignored.push(key);
+    }
+  }
+  return { entries, ignored };
 }
 
 export function stripTrailingSlash(url: string): string {
@@ -156,29 +203,26 @@ export function assertRegistryUrl(value: string): void {
 export function buildRegistryConfig(
   input: RegistryConfigInput,
 ): RegistryConfig {
-  const entries = new Map<string, string>();
-  // Later layers only fill keys the earlier ones left unset.
-  for (const text of [input.projectNpmrc, input.userNpmrc]) {
-    if (text === null) {
-      continue;
-    }
-    for (const [key, value] of parseNpmrc(text, input.env)) {
-      if (!entries.has(key)) {
-        entries.set(key, value);
-      }
-    }
-  }
+  const project = projectEntries(input.projectNpmrc ?? "");
+  const entries = new Map([
+    ...userEntries(input.userNpmrc ?? "", input.env),
+    ...project.entries,
+  ]);
   const defaultRegistry =
     envConfig(input.env, "registry") ??
     entries.get("registry") ??
     DEFAULT_REGISTRY;
   assertRegistryUrl(defaultRegistry);
   for (const [key, value] of entries) {
-    if (key.startsWith("@") && key.endsWith(":registry")) {
+    if (isRegistryKey(key) && key !== "registry") {
       assertRegistryUrl(value);
     }
   }
-  return { defaultRegistry: stripTrailingSlash(defaultRegistry), entries };
+  return {
+    defaultRegistry: stripTrailingSlash(defaultRegistry),
+    entries,
+    ignored: project.ignored,
+  };
 }
 
 export function scopeOf(name: string): string | null {
@@ -209,7 +253,7 @@ export function authorizationFor(
       return `Bearer ${token}`;
     }
     const basic = entries.get(`${key}:_auth`);
-    if (basic !== undefined) {
+    if (basic) {
       return `Basic ${basic}`;
     }
     key = key.replace(/([^/]+|\/)$/, "");

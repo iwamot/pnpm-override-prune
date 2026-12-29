@@ -105,7 +105,9 @@ The registry is resolved the way npm and pnpm resolve it, so a project that alre
 3. `registry=` in the user's `.npmrc` (`~/.npmrc`, or the file named by `NPM_CONFIG_USERCONFIG`, which is what `actions/setup-node` sets)
 4. `https://registry.npmjs.org`
 
-Scoped registries (`@myorg:registry=https://npm.example.com/`) take precedence for packages in that scope. Credentials are read from the same files: `//npm.example.com/:_authToken=...` is sent as a bearer token and `//npm.example.com/:_auth=...` as basic credentials, matched against the longest path prefix of the registry URL, as npm does. `${VAR}` in a value is expanded from the environment. `${VAR:-default}` and `${VAR-default}` fall back to the default, and a variable that isn't set and has none is an error.
+Scoped registries (`@myorg:registry=https://npm.example.com/`) take precedence for packages in that scope. Credentials are read from the same files: `//npm.example.com/:_authToken=...` is sent as a bearer token and `//npm.example.com/:_auth=...` as basic credentials, matched against the longest path prefix of the registry URL, as npm does.
+
+`${VAR}` is expanded from the environment in the user's `.npmrc` only, as pnpm does. `${VAR:-default}` and `${VAR-default}` fall back to the default, and a variable that isn't set and has none is empty. The project's `.npmrc` comes with the repository, so a variable there could send your secrets to a host it names: a registry URL with one is an error, and credentials with one are ignored with a warning. Set those in the user's `.npmrc`.
 
 ## Known limitations
 

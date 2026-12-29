@@ -6,14 +6,18 @@ import {
   DEFAULT_REGISTRY,
   envConfig,
   expandEnv,
+  hasReference,
   iniText,
+  isRegistryKey,
   NpmrcConfigError,
   nerfDart,
   parseNpmrc,
+  projectEntries,
   registryFor,
   scopeOf,
   stripTrailingSlash,
   unquote,
+  userEntries,
   userNpmrcPath,
 } from "../src/npmrc.ts";
 import recorded from "./fixtures/npmrc.json";
@@ -50,8 +54,8 @@ describe("parseNpmrc", () => {
               ]),
             ].map((line) => space + line + space);
             for (const newline of ["\n", "\r\n"]) {
-              expect(parseNpmrc(lines.join(newline), {})).toEqual(
-                new Map(selected),
+              expect(parseNpmrc(lines.join(newline))).toEqual(
+                ordered.map(([key, value]) => [key, value]),
               );
             }
           }
@@ -60,6 +64,18 @@ describe("parseNpmrc", () => {
     }
   });
 
+  it("gives a key as often as it is written, with its variables as they are", () => {
+    const settings: [string, string][] = [
+      ["a", "1"],
+      ["a", `\${A:-2}`],
+      [`//\${B}/:_authToken`, "x"],
+    ];
+    const text = settings.map(([key, value]) => `${key}=${value}`).join("\n");
+    expect(parseNpmrc(text)).toEqual(settings);
+  });
+});
+
+describe("userEntries", () => {
   it("expands composed fragments once while preserving escaped references", () => {
     for (const env of [
       { LEFT: "https", RIGHT: "example.com" },
@@ -81,7 +97,7 @@ describe("parseNpmrc", () => {
           for (const separator of ["", "://", "|"]) {
             const encoded = left.encoded + separator + right.encoded;
             const expected = left.expanded + separator + right.expanded;
-            expect(parseNpmrc(`token=${encoded}`, env)).toEqual(
+            expect(userEntries(`token=${encoded}`, env)).toEqual(
               new Map([["token", expected]]),
             );
           }
@@ -90,21 +106,89 @@ describe("parseNpmrc", () => {
     }
   });
 
-  it("fails on any unescaped reference to an unset variable and quotes its line", () => {
-    for (const env of [{}, { OTHER: "x" }, { MISSING: undefined }]) {
-      for (const slashes of ["", "\\\\"]) {
-        for (const [before, after] of [
-          ["", ""],
-          ["a", "b"],
-          [`\\\${MISSING}`, ""],
+  it("expands keys as well, and takes the last of the same key", () => {
+    for (const host of ["a.example", ""]) {
+      for (const [first, last] of [
+        [`//\${HOST}/:_auth`, `//${host}/:_auth`],
+        [`//${host}/:_auth`, `//\${HOST}/:_auth`],
+      ]) {
+        expect(
+          userEntries(`${first}=first\n${last}=last`, { HOST: host }),
+        ).toEqual(new Map([[`//${host}/:_auth`, "last"]]));
+      }
+    }
+  });
+});
+
+const REFERENCES = [
+  `\${A}`,
+  `x\${A}y`,
+  `\\\${A}`,
+  `\${A-}`,
+  `\${A:-b}`,
+  `\${A?}`,
+];
+const PLAIN = ["", "a", "$A", "{A}", `\${}`, `\${A`];
+
+describe("hasReference", () => {
+  it("finds a variable wherever it stands, escaped or not", () => {
+    for (const reference of REFERENCES) {
+      for (const text of PLAIN) {
+        expect(hasReference(text)).toBe(false);
+        expect(hasReference(`${reference} ${text}`)).toBe(true);
+        expect(hasReference(`${text} ${reference}`)).toBe(true);
+      }
+    }
+  });
+});
+
+describe("isRegistryKey", () => {
+  it("is the default registry or that of a scope", () => {
+    for (const key of ["registry", "@s:registry", "@my-org:registry"]) {
+      expect(isRegistryKey(key)).toBe(true);
+      expect(isRegistryKey(`${key}-extra`)).toBe(false);
+      expect(isRegistryKey(`x${key}`)).toBe(false);
+    }
+    expect(isRegistryKey("//registry/:_authToken")).toBe(false);
+  });
+});
+
+describe("projectEntries", () => {
+  it("leaves out what refers to a variable, and names the credentials among it", () => {
+    for (const key of ["other", "//h/:_auth", "//h/:_authToken"]) {
+      for (const reference of REFERENCES) {
+        for (const [name, value] of [
+          [key, reference],
+          [reference + key, "x"],
         ]) {
-          const line = `token=${before}${slashes}\${MISSING}${after}`;
-          for (const text of [line, `ok=1\n  ${line}  \nlast=2`]) {
-            expect(() => parseNpmrc(text, env)).toThrow(
-              new NpmrcConfigError(`failed to replace env in config: ${line}`),
+          for (const before of ["", `${name}=kept\n`]) {
+            const text = `${before}a=1\n${name}=${value}\nb=$A`;
+            const { entries, ignored } = projectEntries(text);
+            expect(Object.fromEntries(entries)).toEqual({
+              a: "1",
+              b: "$A",
+              // The value written before it stays, unless the name is at fault.
+              ...(before !== "" && name === key ? { [key]: "kept" } : {}),
+            });
+            const lines = before !== "" && name !== key ? 2 : 1;
+            expect(ignored).toEqual(
+              key === "other" ? [] : Array(lines).fill(name),
             );
           }
         }
+      }
+    }
+  });
+
+  it("fails on a registry that refers to one, and names it", () => {
+    for (const key of ["registry", "@s:registry"]) {
+      for (const reference of REFERENCES) {
+        const line = `${key}=https://${reference}/`;
+        expect(() => projectEntries(`a=1\n ${line} \n`)).toThrow(
+          new NpmrcConfigError(
+            `environment variables are not expanded in the project's .npmrc, so move this to the user's: ${line}`,
+          ),
+        );
       }
     }
   });
@@ -256,18 +340,20 @@ describe("buildRegistryConfig", () => {
     }
   });
 
-  it("fails on an unset variable in either file, even for a key the other file sets", () => {
-    const broken = `//host/:_authToken=\${MISSING}`;
-    for (const other of [null, "", "//host/:_authToken=token"]) {
-      for (const [projectNpmrc, userNpmrc] of [
-        [broken, other],
-        [other, broken],
+  it("expands variables of the user's file only", () => {
+    const line = `//h/:_authToken=\${TOKEN}`;
+    for (const env of [{}, { TOKEN: "secret" }]) {
+      const value = "TOKEN" in env ? "secret" : "";
+      for (const [projectNpmrc, userNpmrc, token, ignored] of [
+        [null, line, value, []],
+        [line, null, undefined, ["//h/:_authToken"]],
+        [line, line, value, ["//h/:_authToken"]],
+        ["//h/:_authToken=project", line, "project", []],
+        [line, "//h/:_authToken=user", "user", ["//h/:_authToken"]],
       ] as const) {
-        expect(() =>
-          buildRegistryConfig({ env: {}, projectNpmrc, userNpmrc }),
-        ).toThrow(
-          new NpmrcConfigError(`failed to replace env in config: ${broken}`),
-        );
+        const config = buildRegistryConfig({ env, projectNpmrc, userNpmrc });
+        expect(config.entries.get("//h/:_authToken")).toBe(token);
+        expect(config.ignored).toEqual([...ignored]);
       }
     }
   });
@@ -279,18 +365,6 @@ describe("buildRegistryConfig", () => {
  * they disagree, following any is right for someone.
  */
 const UNLIKE_PNPM = [
-  {
-    why: "a variable is expanded in the project's file too, which pnpm leaves to the user's",
-    is: (file: RecordedFile) =>
-      /\$\{(?!NONE\}|NONE\?)/.test(file.project ?? ""),
-  },
-  {
-    why: "a variable that isn't set and has no default stops the tool, where pnpm does so only in the URL of a registry",
-    is: (file: RecordedFile) =>
-      /^(?!.*registry=).*\$\{NONE\??\}/m.test(
-        `${file.project ?? ""}${file.user ?? ""}`,
-      ),
-  },
   {
     why: "a # right after the URL is a part of it, as pnpm 12 has it, and the request it sent named no package",
     is: (file: RecordedFile) => file.project?.includes("/npm/#c") === true,
@@ -324,7 +398,7 @@ describe("buildRegistryConfig and registryFor", () => {
           }),
         );
         // A header loses the space at its end on the way.
-        ours = `${baseUrl} ${authorization?.trim()}`;
+        ours = `${new URL(baseUrl)} ${authorization?.trim()}`;
       } catch (error) {
         expect(error).toBeInstanceOf(NpmrcConfigError);
         ours = "nowhere";
@@ -332,7 +406,7 @@ describe("buildRegistryConfig and registryFor", () => {
       const theirs = file.answers.map((answer) =>
         answer === null
           ? "nowhere"
-          : `${answer.registry} ${answer.authorization ?? undefined}`,
+          : `${new URL(answer.registry)} ${answer.authorization ?? undefined}`,
       );
       const like = !UNLIKE_PNPM.some(({ is }) => is(file));
       if (theirs.includes(ours) !== like) {
@@ -480,7 +554,7 @@ describe("expandEnv", () => {
         ]) {
           const escapes = "\\".repeat(slashes);
           const text = `${before}${escapes}\${A}${after}`;
-          const read = expandEnv(text, { A: value }, text);
+          const read = expandEnv(text, { A: value });
           expect(read).toBe(
             slashes % 2 === 0
               ? `${before}${escapes}${value}${after}`
@@ -500,28 +574,22 @@ describe("expandEnv", () => {
           ["x ", "/y"],
         ]) {
           const read = (operator: string) =>
-            expandEnv(
-              `${before}\${A${operator}${fallback}}${after}`,
-              env,
-              "line",
-            );
+            expandEnv(`${before}\${A${operator}${fallback}}${after}`, env);
           expect(read("-")).toBe(`${before}${current ?? fallback}${after}`);
           expect(read(":-")).toBe(`${before}${current || fallback}${after}`);
         }
         const escaped = `\\\${A:-${fallback}}`;
-        expect(expandEnv(escaped, env, "line")).toBe(escaped.slice(1));
+        expect(expandEnv(escaped, env)).toBe(escaped.slice(1));
       }
     }
   });
 
-  it("leaves text without a reference alone, and names the line of an unset one", () => {
+  it("leaves text without a reference alone, and drops an unset one", () => {
     for (const text of ["", "plain", "$A", `\${}`, "{A}", `\${A`]) {
-      expect(expandEnv(text, {}, "line")).toBe(text);
+      expect(expandEnv(text, {})).toBe(text);
     }
-    for (const line of [`k=\${A}`, `  k = \${A}  `]) {
-      expect(() => expandEnv(`\${A}`, { B: "b" }, line)).toThrow(
-        new NpmrcConfigError(`failed to replace env in config: ${line.trim()}`),
-      );
+    for (const env of [{}, { B: "b" }, { A: undefined }]) {
+      expect(expandEnv(`x\${A}y`, env)).toBe("xy");
     }
   });
 });
@@ -640,6 +708,16 @@ describe("authorizationFor", () => {
         const scheme = best?.endsWith("_authToken") ? "Bearer" : "Basic";
         expect(authorizationFor(base, entries)).toBe(
           best === undefined ? null : `${scheme} of ${best}`,
+        );
+        // Basic credentials set to nothing are the same as none.
+        const emptied = new Map(entries);
+        for (const key of all) {
+          if (key.endsWith(":_auth") && !keys.includes(key)) {
+            emptied.set(key, "");
+          }
+        }
+        expect(authorizationFor(base, emptied)).toBe(
+          authorizationFor(base, entries),
         );
       }
     }
