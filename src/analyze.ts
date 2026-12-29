@@ -60,26 +60,9 @@ export function upperBoundOf(spec: string): string | null {
 }
 
 export function isNestedKey(key: string): boolean {
-  // pnpm's nested form is "parent[@version]>child". The separator '>' is
-  // followed by a package-name token, never by '=' (that's the '>='
-  // comparator) or a digit/space (that's a '>X' comparator inside a range).
-  let i = 0;
-  while (i < key.length) {
-    const idx = key.indexOf(">", i);
-    if (idx === -1) {
-      return false;
-    }
-    const next = key[idx + 1];
-    if (
-      next !== undefined &&
-      (next === "=" || next === " " || (next >= "0" && next <= "9"))
-    ) {
-      i = idx + 1;
-      continue;
-    }
-    return true;
-  }
-  return false;
+  // pnpm's nested form is "parent[@version]>child". A '>' after a space, '|'
+  // or '@' starts a comparator of a range; any other '>' separates the two.
+  return /[^ |@]>/.test(key);
 }
 
 export interface ParsedKey {
