@@ -3,19 +3,21 @@
  * failed attempt should be retried and how long to wait first.
  */
 
+import type { FetchOutcome } from "./pipeline.ts";
+
 /** Wall-clock budget for one attempt, including reading the body. */
 export const REQUEST_TIMEOUT_MS = 30_000;
 
 /** Pause before the second and third attempts. Its length caps the attempts. */
 const RETRY_DELAYS_MS: readonly number[] = [500, 1500];
 
-export type AttemptResult =
-  /** The registry answered with a non-2xx status other than 404. */
+export type AttemptFailure =
+  /** The registry answered with a non-2xx status. */
   | { readonly kind: "status"; readonly status: number }
-  /** fetch rejected: network error, timeout, or abort. */
-  | { readonly kind: "thrown" };
+  /** No complete answer: a network error or timeout, up to the body's end. */
+  | { readonly kind: "thrown"; readonly cause: unknown };
 
-export function isTransient(result: AttemptResult): boolean {
+export function isTransient(result: AttemptFailure): boolean {
   if (result.kind === "thrown") {
     return true;
   }
@@ -28,7 +30,7 @@ export function isTransient(result: AttemptResult): boolean {
  * attempt already made.
  */
 export function retryDelay(
-  result: AttemptResult,
+  result: AttemptFailure,
   attempt: number,
 ): number | null {
   if (!isTransient(result)) {
@@ -44,4 +46,35 @@ export function failureMessage(
 ): string {
   const suffix = attempts > 1 ? ` (after ${attempts} attempts)` : "";
   return `failed to fetch '${name}' from registry: ${detail}${suffix}`;
+}
+
+export function failed(
+  name: string,
+  cause: unknown,
+  attempts: number,
+): FetchOutcome {
+  const detail = cause instanceof Error ? cause.message : String(cause);
+  return { kind: "failed", message: failureMessage(name, detail, attempts) };
+}
+
+export type NextStep =
+  | { readonly kind: "retry"; readonly delay: number }
+  | { readonly kind: "final"; readonly outcome: FetchOutcome };
+
+/** What to do once the given attempt (1-based) has failed. */
+export function afterFailure(
+  name: string,
+  failure: AttemptFailure,
+  attempt: number,
+): NextStep {
+  if (failure.kind === "status" && failure.status === 404) {
+    return { kind: "final", outcome: { kind: "missing" } };
+  }
+  const delay = retryDelay(failure, attempt);
+  if (delay !== null) {
+    return { kind: "retry", delay };
+  }
+  const cause =
+    failure.kind === "status" ? `HTTP ${failure.status}` : failure.cause;
+  return { kind: "final", outcome: failed(name, cause, attempt) };
 }

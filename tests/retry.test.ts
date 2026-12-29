@@ -1,5 +1,11 @@
 import { describe, expect, it } from "bun:test";
-import { failureMessage, isTransient, retryDelay } from "../src/retry.ts";
+import {
+  afterFailure,
+  failed,
+  failureMessage,
+  isTransient,
+  retryDelay,
+} from "../src/retry.ts";
 
 describe("retryDelay", () => {
   it("applies the retry schedule to transient failures and stops on other statuses", () => {
@@ -10,11 +16,11 @@ describe("retryDelay", () => {
     const permanent = Array.from({ length: 200 }, (_, index) => 300 + index)
       .filter((status) => status !== 404 && status !== 429)
       .map((status) => ({ kind: "status" as const, status }));
-    // 404 is handled as a missing package before the retry policy is consulted.
+    // 404 is no failure but the answer that there is no such package.
     const policies = [
       {
         failures: [
-          { kind: "thrown" as const },
+          { kind: "thrown" as const, cause: new Error("reset") },
           { kind: "status" as const, status: 429 },
           ...servers,
         ],
@@ -53,10 +59,91 @@ describe("failureMessage", () => {
 
 describe("isTransient", () => {
   it("holds for no answer, for a server's failure, and for being too fast", () => {
-    expect(isTransient({ kind: "thrown" })).toBe(true);
+    expect(isTransient({ kind: "thrown", cause: new Error("reset") })).toBe(
+      true,
+    );
     for (let status = 300; status < 600; status++) {
       const passing = status === 429 || Math.floor(status / 100) === 5;
       expect(isTransient({ kind: "status", status })).toBe(passing);
+    }
+  });
+});
+
+describe("failed", () => {
+  it("tells the package, the cause in words, and the attempts past the first", () => {
+    for (const name of ["a", "@s/a"]) {
+      for (const cause of [
+        new Error("reset"),
+        new TypeError("reset"),
+        "reset",
+      ]) {
+        for (const attempts of [1, 2, 3]) {
+          const outcome = failed(name, cause, attempts);
+          if (outcome.kind !== "failed") {
+            throw new Error(outcome.kind);
+          }
+          expect(outcome.message).toContain(`'${name}'`);
+          expect(outcome.message).toContain(": reset");
+          expect(outcome.message.includes(`${attempts} attempts`)).toBe(
+            attempts > 1,
+          );
+        }
+      }
+    }
+  });
+});
+
+describe("afterFailure", () => {
+  // The README: network errors, timeouts, 5xx and 429 are retried twice; a
+  // 404 means the registry does not know the package.
+  const transient = [
+    ...["reset", "timeout"].map((message) => ({
+      failure: { kind: "thrown" as const, cause: new Error(message) },
+      detail: message,
+    })),
+    ...[429, 500, 502, 503, 504, 599].map((status) => ({
+      failure: { kind: "status" as const, status },
+      detail: `HTTP ${status}`,
+    })),
+  ];
+  const permanent = [304, 400, 401, 403, 405, 410, 451].map((status) => ({
+    failure: { kind: "status" as const, status },
+    detail: `HTTP ${status}`,
+  }));
+
+  it("retries what may pass twice, waiting longer each time, and then tells what failed", () => {
+    for (const name of ["a", "@s/a"]) {
+      for (const { failure, detail } of transient) {
+        const delays = [1, 2].map((attempt) => {
+          const next = afterFailure(name, failure, attempt);
+          if (next.kind !== "retry") {
+            throw new Error(next.kind);
+          }
+          return next.delay;
+        });
+        expect(delays[0]).toBeGreaterThan(0);
+        expect(delays[1]).toBeGreaterThan(delays[0] ?? 0);
+        expect(afterFailure(name, failure, 3)).toEqual({
+          kind: "final",
+          outcome: failed(name, detail, 3),
+        });
+      }
+    }
+  });
+
+  it("gives up at once on any other status, and takes 404 for a missing package", () => {
+    for (const name of ["a", "@s/a"]) {
+      for (const attempt of [1, 2, 3]) {
+        for (const { failure, detail } of permanent) {
+          expect(afterFailure(name, failure, attempt)).toEqual({
+            kind: "final",
+            outcome: failed(name, detail, attempt),
+          });
+        }
+        expect(
+          afterFailure(name, { kind: "status", status: 404 }, attempt),
+        ).toEqual({ kind: "final", outcome: { kind: "missing" } });
+      }
     }
   });
 });
