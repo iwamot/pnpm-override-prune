@@ -1,8 +1,14 @@
 import { describe, expect, it } from "bun:test";
+import { isMap, Pair, parseDocument } from "yaml";
 import {
+  cutsInBlock,
+  endOf,
   endOfLine,
   endOfParent,
+  nameOf,
+  rangeOf,
   removeKeys,
+  startOf,
   startWithComments,
 } from "../src/splice.ts";
 
@@ -15,6 +21,43 @@ const CHOICES = Array.from({ length: 2 ** NAMES.length }, (_, mask) =>
 
 const goneOf = (choice: readonly boolean[]) =>
   new Set(NAMES.filter((_, index) => choice[index]));
+
+/** The mapping at x of a text, with every value as it is written. */
+function mapOf(text: string) {
+  const doc = parseDocument(text, { schema: "failsafe", uniqueKeys: false });
+  const map = doc.get("x", true);
+  if (!isMap(map) || doc.errors.length > 0) {
+    throw new Error(`no mapping at x of ${text}`);
+  }
+  return map;
+}
+
+/** Ways to write a key, each with what YAML reads. */
+const KEYS = [
+  ["foo", "foo"],
+  ["1.10", "1.10"],
+  ["~", "~"],
+  ["a b", "a b"],
+  ["日本", "日本"],
+  ["a#b", "a#b"],
+  ["'@s/c@<1'", "@s/c@<1"],
+  ["'it''s: #'", "it's: #"],
+  ['"\\u0078\\t\\""', 'x\t"'],
+  ['""', ""],
+] as const;
+
+/** Ways to write a value on one line. */
+const VALUES = [
+  "1.0.0",
+  "a#b",
+  "'>=1 # {,}'",
+  '"\\"日本: "',
+  "[a, b]",
+  "{ p: 1 }",
+];
+
+/** What may come before a key or a value. */
+const PROPS = ["", "&own ", "!!str ", "&own !!str "];
 
 describe("removeKeys", () => {
   it("leaves a mapping with a key a line as if the keys had not been written", () => {
@@ -215,6 +258,167 @@ describe("endOfParent", () => {
             }
           }
         }
+      }
+    }
+  });
+});
+
+describe("cutsInBlock", () => {
+  it("cuts whole lines, in order: the entries and the comments right above them", () => {
+    const entries = [
+      ["a", "  # above a: {\n  #\n  a: 1.0 # by a\n"],
+      ["1.10", "  &own 1.10: |-\n    # text\n\n    more\n"],
+      ["@s/c", "\n  # above c\n  '@s/c': \"1\n    # 2\"\n"],
+      ["日本", "  # apart\n\n  ? 日本\n  : !!str 1\n"],
+      ["e", "  e:\n"],
+    ] as const;
+    // Blank lines, and comments with one after them, belong to no entry.
+    const left = ["", "", "\n", "  # apart\n\n", ""];
+    for (const [head, tail] of [
+      ["x:", ""],
+      ["# top\nx: &all # note", "  # end\n# out\nz: 1\n"],
+    ] as const) {
+      for (const lineBreak of ["\n", "\r\n"]) {
+        const lines = (text: string) => text.replaceAll("\n", lineBreak);
+        const body = entries.map(([, entry]) => entry).join("");
+        const text = lines(`${head}\n${body}${tail}`);
+        const map = mapOf(text);
+        const before = JSON.stringify(map);
+        for (let mask = 0; mask < 2 ** entries.length; mask++) {
+          const isGone = (index: number) => (mask & (1 << index)) !== 0;
+          const gone = new Set<string>(
+            entries.flatMap(([name], index) => (isGone(index) ? [name] : [])),
+          );
+          const cuts = cutsInBlock(text, map, gone);
+          const edges = cuts.flatMap(({ from, to }) => [from, to]);
+          expect(edges).toEqual(edges.toSorted((one, two) => one - two));
+          let after = "";
+          let at = 0;
+          for (const cut of cuts) {
+            after += text.slice(at, cut.from) + cut.text;
+            at = cut.to;
+          }
+          after += text.slice(at);
+          const kept = entries
+            .map(([, entry], index) => (isGone(index) ? left[index] : entry))
+            .join("");
+          const isEmpty = gone.size === entries.length;
+          const key = isEmpty ? head.replace(/(?= #|$)/, " {}") : head;
+          expect(after).toBe(lines(`${key}\n${kept}${tail}`));
+        }
+        expect(cutsInBlock(text, map, new Set(["none", "1.1", ""]))).toEqual(
+          [],
+        );
+        expect(JSON.stringify(map)).toBe(before);
+      }
+    }
+  });
+});
+
+describe("nameOf", () => {
+  it("is the key as YAML reads it, with a plain one as it is written", () => {
+    for (const [written, name] of KEYS) {
+      for (const props of PROPS) {
+        for (const text of [
+          `x:\n  ${props}${written}: 1\n`,
+          `x:\n  ? ${props}${written}\n`,
+          `x: { ${props}${written}: 1 }\n`,
+          `x: { ${props}${written} }\n`,
+        ]) {
+          expect(mapOf(text).items.map(nameOf)).toEqual([name]);
+        }
+      }
+    }
+    // A key made by hand need not be a node.
+    for (const name of ["foo", "@s/c@<1", ""]) {
+      expect(nameOf(new Pair(name, "1"))).toBe(name);
+    }
+  });
+});
+
+describe("rangeOf", () => {
+  it("is where a node of a parsed text starts and ends", () => {
+    for (const written of [...KEYS.map(([key]) => key), ...VALUES]) {
+      for (const [before, after] of [
+        ["", ""],
+        ["\uFEFF# 日本\r\n", " # note\r\n"],
+        ["&own ", "\n"],
+      ] as const) {
+        const node = parseDocument(before + written + after).contents;
+        const [start, end] = rangeOf(node);
+        expect((before + written + after).slice(start, end)).toBe(written);
+      }
+    }
+  });
+
+  it("is empty for what has no place in a text", () => {
+    const pair = new Pair("a", "1");
+    for (const odd of [
+      ...[undefined, null, "range", 1, true, [], {}, pair, () => 1],
+      ...[{ range: null }, { range: undefined }, { range: "0,1" }],
+    ]) {
+      expect(rangeOf(odd)).toEqual([]);
+    }
+  });
+});
+
+describe("startOf and endOf", () => {
+  const heads = [
+    "x:\n  ",
+    "# 日本\r\nx:\r\n  b: 1\r\n  ",
+    "x: { b: 1, ",
+    "x: {",
+  ];
+  const pairOf = (text: string) => {
+    const pair = mapOf(text).items.at(-1);
+    if (pair === undefined) {
+      throw new Error(`no entry in ${text}`);
+    }
+    return pair;
+  };
+
+  it("startOf is where the key starts, with a value or without", () => {
+    for (const head of heads) {
+      const close = head.includes("{") ? " }" : " # note\n";
+      for (const [key] of KEYS) {
+        for (const rest of [":", ": 1", ": &own 1", ": [a, b]"]) {
+          const text = head + key + rest + close;
+          expect(startOf(pairOf(text))).toBe(head.length);
+        }
+      }
+    }
+    expect(startOf(new Pair("a", "1"))).toBe(0);
+  });
+
+  it("endOf is where the value ends, before spaces and comments", () => {
+    for (const head of heads) {
+      const closes = head.includes("{")
+        ? ["}", "  }", ", }", " # note\n  }"]
+        : ["", "\n", "\r\n", " # note\n", "\n\n  # more\n"];
+      for (const close of closes) {
+        for (const props of PROPS) {
+          for (const value of VALUES) {
+            if (/^[[{]/.test(value) && props.includes("!!str")) {
+              continue;
+            }
+            const entry = `${head}foo: ${props}${value}`;
+            expect(endOf(pairOf(entry + close))).toBe(entry.length);
+          }
+        }
+      }
+    }
+    expect(endOf(new Pair("a", "1"))).toBe(0);
+  });
+
+  it("endOf is where the key ends when there is no value", () => {
+    for (const [key] of KEYS) {
+      for (const [head, close] of [
+        ["x:\n  ? ", "\n"],
+        ["x:\n  ? ", " # note\n  b: 1\n"],
+        ["x: { ", " }"],
+      ] as const) {
+        const [pair] = mapOf(head + key + close).items;
+        expect(pair && endOf(pair)).toBe(head.length + key.length);
       }
     }
   });

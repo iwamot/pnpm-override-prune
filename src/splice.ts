@@ -56,7 +56,7 @@ function cutsInFlow(map: YAMLMap, keys: ReadonlySet<string>): readonly Cut[] {
 }
 
 /** The cuts for a mapping with a key a line, in the order of the text. */
-function cutsInBlock(
+export function cutsInBlock(
   content: string,
   map: YAMLMap,
   keys: ReadonlySet<string>,
@@ -76,11 +76,11 @@ function cutsInBlock(
   return [{ from: at, to: at, text: " {}" }, ...cuts];
 }
 
-function nameOf(pair: Pair): string {
+export function nameOf(pair: Pair): string {
   return isScalar(pair.key) ? String(pair.key.value) : String(pair.key);
 }
 
-function rangeOf(node: unknown): readonly number[] {
+export function rangeOf(node: unknown): readonly number[] {
   return typeof node === "object" &&
     node !== null &&
     "range" in node &&
@@ -89,11 +89,11 @@ function rangeOf(node: unknown): readonly number[] {
     : [];
 }
 
-function startOf(pair: Pair): number {
+export function startOf(pair: Pair): number {
   return rangeOf(pair.key)[0] ?? 0;
 }
 
-function endOf(pair: Pair): number {
+export function endOf(pair: Pair): number {
   return rangeOf(pair.value)[1] ?? rangeOf(pair.key)[1] ?? 0;
 }
 
