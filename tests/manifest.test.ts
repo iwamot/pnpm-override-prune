@@ -547,6 +547,9 @@ describe("parseManifestJson", () => {
         const text = JSON.stringify(value, null, indent);
         expect(parseManifestJson(text)).toEqual(value);
         expect(parseManifestJson(`\r\n${text}\n`)).toEqual(value);
+        // A byte order mark before the text is no part of it.
+        expect(parseManifestJson(`\uFEFF${text}`)).toEqual(value);
+        expect(parseManifestJson(`\uFEFF\r\n${text}\n`)).toEqual(value);
       }
     }
     for (const text of [
@@ -557,6 +560,9 @@ describe("parseManifestJson", () => {
       "{a: 1}",
       "// a\n{}",
       "{}{}",
+      "\uFEFF",
+      "\uFEFF\uFEFF{}",
+      "{}\uFEFF",
     ]) {
       let caught: unknown;
       try {
@@ -579,6 +585,22 @@ describe("parseWorkspaceYaml", () => {
       expect(parseWorkspaceYaml(`# note\n${JSON.stringify(value)}`)).toEqual(
         value,
       );
+    }
+    // pnpm reads a workspace file that starts with a byte order mark.
+    for (const value of [{}, { a: 1, overrides: { a: "1" }, b: ["c"] }]) {
+      for (const text of [
+        stringify(value),
+        `# note\n${stringify(value)}`,
+        `---\n${stringify(value)}`,
+        JSON.stringify(value),
+        JSON.stringify(value, null, 2),
+      ]) {
+        for (const lineBreak of ["\n", "\r\n"]) {
+          expect(
+            parseWorkspaceYaml(`\uFEFF${text.replaceAll("\n", lineBreak)}`),
+          ).toEqual(value);
+        }
+      }
     }
     for (const text of ["a: [", "a: 1\na: 2", 'a: "']) {
       let caught: unknown;

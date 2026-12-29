@@ -107,7 +107,8 @@ export function collectOverridesFromMap(
 
 export function parseManifestJson(content: string): unknown {
   try {
-    return JSON.parse(content);
+    // JSON.parse refuses the byte order mark that some editors put first.
+    return JSON.parse(content.replace(/^\uFEFF/, ""));
   } catch (e) {
     throw new MalformedManifestError(
       e instanceof Error ? e.message : "json parse error",

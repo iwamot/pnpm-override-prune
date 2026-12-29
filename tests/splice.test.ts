@@ -103,6 +103,28 @@ describe("removeKeys", () => {
     }
   });
 
+  it("keeps a byte order mark, and removes the same as without it", () => {
+    const texts = [
+      ...["", "# about x\n", "---\n", "\n"].flatMap((head) => [
+        `${head}x:\n  # about a\n  a: 1\n  b: 2\n`,
+        `${head}x: { a: 1, b: 2 }\n`,
+      ]),
+      '{"x":{"a":"1","b":"2"}}',
+      '{\n  "x": {\n    "a": "1",\n    "b": "2"\n  }\n}\n',
+    ];
+    for (const text of texts) {
+      for (const lineBreak of ["\n", "\r\n"]) {
+        const written = text.replaceAll("\n", lineBreak);
+        for (const keys of [[], ["a"], ["b"], ["a", "b"]]) {
+          const gone = new Set(keys);
+          expect(removeKeys(`\uFEFF${written}`, ["x"], gone)).toBe(
+            `\uFEFF${removeKeys(written, ["x"], gone)}`,
+          );
+        }
+      }
+    }
+  });
+
   it("changes only the mapping at the path, and nothing where there is none", () => {
     const text =
       'a: 1\nx:\n  a: 1\n  y:\n    a: 1\n    b: 2\nw: { y: {a: 1,  "b": 2} }\n';
