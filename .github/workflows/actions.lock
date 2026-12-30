@@ -10,7 +10,7 @@ workflows:
     '.github/workflows/dependency-review.yml': []
     '.github/workflows/oide.yml': []
     '.github/workflows/release.yml':
-        - 'iwamot/actions@75ce6095856a3db0068d78e93a745bff6a32d6dc'
+        - 'iwamot/actions@2bd381a7d96c09c8fc514a44461fb93ea736811d'
         - 'step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c'
     '.github/workflows/renovate.yml': []
     '.github/workflows/validate.yml': []
@@ -20,17 +20,17 @@ dependencies:
         commit: 'sha1-3d3c42e5aac5ba805825da76410c181273ba90b1'
         owner_id: 44036562
         repo_id: 197814629
-    'iwamot/actions@75ce6095856a3db0068d78e93a745bff6a32d6dc':
-        ref: 'v2.21.2'
-        commit: 'sha1-75ce6095856a3db0068d78e93a745bff6a32d6dc'
+    'iwamot/actions@2bd381a7d96c09c8fc514a44461fb93ea736811d':
+        ref: 'v2.21.3'
+        commit: 'sha1-2bd381a7d96c09c8fc514a44461fb93ea736811d'
         owner_id: 16149
         repo_id: 1215968540
         uses:
             - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
-            - 'jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d'
-    'jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d':
-        ref: 'v5.7.1'
-        commit: 'sha1-a5ec3d509d64a7ab52a24d42140b1d69468bb72d'
+            - 'jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7'
+    'jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7':
+        ref: 'v5.8.0'
+        commit: 'sha1-52c224d3fd1306f28093070a2459b5ad26d3fcf7'
         owner_id: 216188
         repo_id: 738284564
     'step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c':
