@@ -25,6 +25,11 @@ test.each<[key: unknown, want: string]>([
   [new Scalar(null), "null"],
   ["foo", "foo"],
   [null, "null"],
+  [new Alias("v"), "*v"],
+  [parseDocument("a: 1").contents, ""],
+  [parseDocument("[a]").contents, ""],
+  [new Scalar({ a: 1 }), ""],
+  [Object.create(null), ""],
 ])("nameOf(%p) is %j", (key, want) => {
   expect(nameOf(key)).toStrictEqual(want);
 });

@@ -45,9 +45,16 @@ export interface Layout {
   readonly uses: readonly AliasUse[];
 }
 
-/** A key as it is written; the values of a node are read as texts. */
+/**
+ * A key as it is written; the values of a node are read as texts. One that is
+ * itself a mapping or a list names no package, and is empty.
+ */
 export function nameOf(key: unknown): string {
-  return isScalar(key) ? String(key.value) : String(key);
+  if (isAlias(key)) {
+    return `*${key.source}`;
+  }
+  const value = isScalar(key) ? key.value : key;
+  return typeof value === "object" && value !== null ? "" : String(value);
 }
 
 export function rangeOf(node: unknown): readonly number[] {
