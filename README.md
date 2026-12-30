@@ -96,7 +96,7 @@ Versions younger than [`minimumReleaseAge`](https://pnpm.io/settings/dependency-
 - Versioned keys like `"glob-parent@<5.1.2": "^5.1.2"` (the form `pnpm audit --fix` typically emits) are evaluated. The selector is matched against each parent's requested spec via [`semver.intersects`](https://github.com/npm/node-semver#ranges-1) — the rule pnpm itself uses since [pnpm/pnpm#6904](https://github.com/pnpm/pnpm/pull/6904).
 - Lockfile must be `pnpm-lock.yaml` or `aube-lock.yaml` at `lockfileVersion: '9.0'` (pnpm 9+ / aube). Older formats are not supported in this release.
 - Every workspace package that the lockfile lists must have its `package.json` in place, since the ranges it asks for are read from there; one that is missing is an error. pnpm's `package.yaml` and `package.json5` are not read.
-- `--fix` takes out the pruned entries, with the comments right above them, and leaves the rest of the file as it is written. An entry that the workspace file uses elsewhere through a YAML anchor is reported as `[SKIP]` and left to you, since taking it out would change the other place too.
+- `--fix` takes out the pruned entries, with the comments right above them, and leaves the rest of the file as it is written. An entry that the workspace file uses elsewhere through a YAML anchor is reported as `[SKIP]` and left to you, since taking it out would change the other place too. When a file to edit has changed since it was read, or is not UTF-8 text, no file is written and the exit code is `2`.
 
 ## Registry configuration
 
@@ -107,7 +107,7 @@ The registry is resolved the way npm and pnpm resolve it, so a project that alre
 3. `registry=` in the user's `.npmrc` (`~/.npmrc`, or the file named by `NPM_CONFIG_USERCONFIG`, which is what `actions/setup-node` sets)
 4. `https://registry.npmjs.org`
 
-Scoped registries (`@myorg:registry=https://npm.example.com/`) take precedence for packages in that scope. Credentials are read from the same files: `//npm.example.com/:_authToken=...` is sent as a bearer token and `//npm.example.com/:_auth=...` as basic credentials, matched against the longest path prefix of the registry URL, as npm does.
+Scoped registries (`@myorg:registry=https://npm.example.com/`) take precedence for packages in that scope. Credentials are read from the same files: `//npm.example.com/:_authToken=...` is sent as a bearer token and `//npm.example.com/:_auth=...` as basic credentials, matched against the longest path prefix of the registry URL, as npm does. A user name and password in the registry URL itself (`https://user:password@npm.example.com/`) are sent to that registry as basic credentials.
 
 `${VAR}` is expanded from the environment in the user's `.npmrc` only, as pnpm does. `${VAR:-default}` and `${VAR-default}` fall back to the default, and a variable that isn't set and has none is empty. The project's `.npmrc` comes with the repository, so a variable there could send your secrets to a host it names: a registry URL with one is an error, and credentials with one are ignored with a warning. Set those in the user's `.npmrc`.
 
