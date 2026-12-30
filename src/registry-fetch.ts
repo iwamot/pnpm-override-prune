@@ -1,38 +1,35 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import type { RegistryTarget } from "./npmrc.ts";
-import type { FetchOutcome } from "./pipeline.ts";
+import { type RegistryConfig, registryFor } from "./npmrc_logic.ts";
+import type { FetchOutcome } from "./pipeline_logic.ts";
 import {
   type PackumentForm,
-  parsePackageMetadata,
-  requestHeaders,
-} from "./registry.ts";
+  type PackumentRequest,
+  packumentRequest,
+  readPackument,
+} from "./registry_logic.ts";
 import {
   type AttemptFailure,
   afterFailure,
   failed,
   REQUEST_TIMEOUT_MS,
-} from "./retry.ts";
+} from "./retry_logic.ts";
 
 export interface RegistryClient {
-  /** Never rejects; every failure is reported through the outcome. */
-  fetchPackage(name: string, form?: PackumentForm): Promise<FetchOutcome>;
-}
-
-/** Picks the registry (and credentials) that serves a package name. */
-export type RegistryResolver = (name: string) => RegistryTarget;
-
-export function encodePackageName(name: string): string {
-  return name.split("/").map(encodeURIComponent).join("/");
+  /**
+   * Asks the registry once for each name and form, however often it is called.
+   * Never rejects; every failure is reported through the outcome.
+   */
+  fetchPackage(name: string, form: PackumentForm): Promise<FetchOutcome>;
 }
 
 type Attempt =
   { readonly kind: "body"; readonly text: string } | AttemptFailure;
 
 /** One request, with the body read to its end. Never rejects. */
-async function attemptFetch(
-  url: string,
-  headers: Record<string, string>,
-): Promise<Attempt> {
+async function attemptFetch({
+  url,
+  headers,
+}: PackumentRequest): Promise<Attempt> {
   try {
     const response = await fetch(url, {
       headers,
@@ -46,29 +43,12 @@ async function attemptFetch(
   }
 }
 
-/** What a complete answer says; a malformed one is final, not retried. */
-export function readPackument(
-  name: string,
-  text: string,
-  attempts: number,
-): FetchOutcome {
-  try {
-    const raw: unknown = JSON.parse(text);
-    return { kind: "found", metadata: parsePackageMetadata(raw, name) };
-  } catch (cause) {
-    return failed(name, cause, attempts);
-  }
-}
-
 async function fetchWithRetry(
   name: string,
-  target: RegistryTarget,
-  form: PackumentForm,
+  request: PackumentRequest,
 ): Promise<FetchOutcome> {
-  const url = `${target.baseUrl}/${encodePackageName(name)}`;
-  const headers = requestHeaders(target.authorization, form);
   for (let attempt = 1; ; attempt++) {
-    const result = await attemptFetch(url, headers);
+    const result = await attemptFetch(request);
     if (result.kind === "body") {
       return readPackument(name, result.text, attempt);
     }
@@ -80,29 +60,35 @@ async function fetchWithRetry(
   }
 }
 
+async function fetchFrom(
+  config: RegistryConfig,
+  name: string,
+  form: PackumentForm,
+): Promise<FetchOutcome> {
+  try {
+    const target = registryFor(name, config);
+    return await fetchWithRetry(name, packumentRequest(name, target, form));
+  } catch (cause) {
+    return failed(name, cause, 1);
+  }
+}
+
 export function createNpmRegistryClient(
-  registryFor: RegistryResolver,
+  config: RegistryConfig,
 ): RegistryClient {
-  const cache = new Map<string, Promise<FetchOutcome>>();
+  const cache = {
+    abbreviated: new Map<string, Promise<FetchOutcome>>(),
+    full: new Map<string, Promise<FetchOutcome>>(),
+  };
   return {
-    fetchPackage(
-      name: string,
-      form: PackumentForm = "abbreviated",
-    ): Promise<FetchOutcome> {
-      const key = `${form} ${name}`;
-      const cached = cache.get(key);
+    fetchPackage(name, form) {
+      const cached = cache[form].get(name);
       if (cached !== undefined) {
         return cached;
       }
-      const promise = (async (): Promise<FetchOutcome> => {
-        try {
-          return await fetchWithRetry(name, registryFor(name), form);
-        } catch (cause) {
-          return failed(name, cause, 1);
-        }
-      })();
-      cache.set(key, promise);
-      return promise;
+      const outcome = fetchFrom(config, name, form);
+      cache[form].set(name, outcome);
+      return outcome;
     },
   };
 }
